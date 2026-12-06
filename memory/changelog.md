@@ -1,7 +1,7 @@
 ---
 project_name: Lab-Tests-
-last_commit_id: 15
-last_updated: '2026-12-06T14:41:42.387Z'
+last_commit_id: 16
+last_updated: '2026-12-06T14:43:55.681Z'
 ---
 
 # Memory Changelog — Audit Trail
@@ -11,6 +11,16 @@ last_updated: '2026-12-06T14:41:42.387Z'
 > Older entries (beyond the last 20) are archived to `memory/archive/`.
 
 <!-- Entries are prepended below this line -->
+
+### [COMMIT-0016] 2026-12-06 14:43:55
+- **Author**: Lead Architect & Agent
+- **Type**: FEAT
+- **Target File(s)**: `memory/progress.md`
+- **Summary**: Updated progress.md
+- **Diff / Details**:
+  - Modified progress.md specifications
+
+
 
 ### [COMMIT-0015] 2026-12-06 14:41:42
 - **Author**: Lead Architect & Agent
@@ -23,6 +33,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 
 
 
+
 ### [COMMIT-0014] 2026-12-06 14:37:46
 - **Author**: Lead Architect & Agent
 - **Type**: REFACTOR
@@ -31,6 +42,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 - **Diff / Details**:
   - Modified architecture.md specifications
   - Modified progress.md specifications
+
 
 
 
@@ -48,6 +60,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 
 
 
+
 ### [COMMIT-0012] 2026-12-06 14:03:36
 - **Author**: Lead Architect & Agent
 - **Type**: REFACTOR
@@ -56,6 +69,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 - **Diff / Details**:
   - Modified architecture.md specifications
   - Modified progress.md specifications
+
 
 
 
@@ -77,6 +91,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 
 
 
+
 ### [COMMIT-0010] 2026-12-06 12:30:29
 - **Author**: Lead Architect & Agent
 - **Type**: FEAT
@@ -84,6 +99,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 - **Summary**: Updated progress.md
 - **Diff / Details**:
   - Modified progress.md specifications
+
 
 
 
@@ -108,6 +124,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 
 
 
+
 ### [COMMIT-0008] 2026-12-06 08:16:14
 - **Author**: Lead Architect & Agent
 - **Type**: FEAT
@@ -115,6 +132,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 - **Summary**: Updated progress.md
 - **Diff / Details**:
   - Modified progress.md specifications
+
 
 
 
@@ -138,6 +156,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 
 
 
+
 ### [COMMIT-0006] 2026-12-06 07:27:00
 - **Author**: Lead Architect & Agent
 - **Type**: FEAT
@@ -145,6 +164,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 - **Summary**: Updated progress.md
 - **Diff / Details**:
   - Modified progress.md specifications
+
 
 
 
@@ -168,6 +188,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 
 
 
+
 ### [COMMIT-0004] 2026-12-06 07:04:39
 - **Author**: Lead Architect & Agent
 - **Type**: FEAT
@@ -175,6 +196,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 - **Summary**: Updated progress.md
 - **Diff / Details**:
   - Modified progress.md specifications
+
 
 
 
@@ -198,6 +220,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 
 
 
+
 ### [COMMIT-0002] 2026-12-06 06:08:56
 - **Author**: Lead Architect & Agent
 - **Type**: FEAT
@@ -213,6 +236,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 
 
 
+
 ### [COMMIT-0001] 2026-12-06 06:02:59
 - **Author**: Lead Architect & Agent
 - **Type**: REFACTOR
@@ -220,6 +244,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 - **Summary**: Updated architecture.md
 - **Diff / Details**:
   - Modified architecture.md specifications
+
 
 
 
@@ -246,10 +271,12 @@ last_updated: '2026-12-06T14:41:42.387Z'
 
 
 
+
 ### [COMMIT-0002] 2026-12-06 07:04:00
 - **Type**: DOCS
 - **Target File(s)**: `memory/architecture.md`
 - **Summary**: Define missão, desenho offline, estados de revisão, segurança dos dados e limites da assinatura do Estrato LIMS.
+
 
 
 
@@ -268,6 +295,7 @@ last_updated: '2026-12-06T14:41:42.387Z'
 
 
 
+
 ### [COMMIT-0004] 2026-12-06 07:13:43
 - **Type**: FIX
 - **Target File(s)**: `memory/progress.md`
@@ -279,17 +307,3 @@ last_updated: '2026-12-06T14:41:42.387Z'
 
 
 
-### [COMMIT-0005] 2026-12-06 08:00:08
-- **Type**: FEAT
-- **Target File(s)**: `memory/architecture.md`, `memory/progress.md`
-- **Summary**: Regista o catálogo LAB_5, a rastreabilidade de versões, as conciliações e a verificação da distribuição 1.1.0.
-
-
-
-
-
-
-### [COMMIT-0016] 2026-12-06 15:41:46
-- **Type**: DOCS
-- **Target File(s)**: `memory/architecture.md`, `memory/progress.md`, `memory/changelog.md`
-- **Summary**: Alinha a entrega com o repositório GitHub e retira a preparação da hospedagem externa do código a versionar.

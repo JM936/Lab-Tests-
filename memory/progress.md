@@ -118,3 +118,4 @@ milestones:
 
 - O destino autorizado é o repositório GitHub do projeto. A preparação de um portal externo foi retirada do código destinado ao repositório.
 - A preparação do primeiro commit inclui a aplicação, o código nativo, a compilação, os testes e a documentação. Bases locais, anexos de origem, chaves e artefatos de trabalho ficam fora do código versionado.
+- Os 16 testes passaram antes do envio. O GitHub recebeu o commit inicial `d38f6a3` na branch `main`. A release `v1.6.0` foi confirmada com 17 ativos, incluindo os dois instaladores e os 15 exemplos.

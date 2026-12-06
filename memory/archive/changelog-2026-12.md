@@ -75,3 +75,24 @@
 
 
 
+### [COMMIT-0005] 2026-12-06 08:00:08
+- **Type**: FEAT
+- **Target File(s)**: `memory/architecture.md`, `memory/progress.md`
+- **Summary**: Regista o catálogo LAB_5, a rastreabilidade de versões, as conciliações e a verificação da distribuição 1.1.0.
+
+
+
+
+
+
+
+### [COMMIT-0016] 2026-12-06 15:41:46
+- **Type**: DOCS
+- **Target File(s)**: `memory/architecture.md`, `memory/progress.md`, `memory/changelog.md`
+- **Summary**: Alinha a entrega com o repositório GitHub e retira a preparação da hospedagem externa do código a versionar.
+
+### [COMMIT-0017] 2026-12-06 15:43:44
+- **Type**: DOCS
+- **Target File(s)**: `memory/progress.md`, `memory/changelog.md`
+- **Summary**: Regista a confirmação do primeiro commit no GitHub e dos 17 ativos da release v1.6.0.
+
