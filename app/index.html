@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-AO">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Estrato LIMS</title>
+  <link rel="stylesheet" href="theme.css">
+  <script src="vendor/sql-wasm-browser.js" defer></script>
+  <script src="vendor/qrcode.js" defer></script>
+  <script src="vendor/fflate.js" defer></script>
+  <script src="vendor/jspdf.umd.min.js" defer></script>
+  <script src="vendor/jsQR.js" defer></script>
+  <script src="calcs.js" defer></script>
+  <script src="lab5-catalog.js" defer></script>
+  <script src="lab5-calcs.js" defer></script>
+  <script src="abge.js" defer></script>
+  <script src="concrete.js" defer></script>
+  <script src="method-filter.js" defer></script>
+  <script src="metrics.js" defer></script>
+  <script src="storage.js" defer></script>
+  <script src="output.js" defer></script>
+  <script src="concrete-output.js" defer></script>
+  <script src="pdf.js" defer></script>
+  <script src="interface.js" defer></script>
+</head>
+<body>
+  <div id="root"><div class="boot"><span class="spinner"></span> A abrir o Estrato LIMS…</div></div>
+  <dialog id="dialog"></dialog>
+  <div id="notifications" role="status" aria-live="polite"></div>
+  <div id="print-root"></div>
+</body>
+</html>

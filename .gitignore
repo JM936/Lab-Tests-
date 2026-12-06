@@ -1,0 +1,10 @@
+.build/
+.workbooks/
+.npm-cache/
+node_modules/
+dist/
+*.p12
+*.jks
+*.sqlite
+*.vault
+*.estrato
