@@ -5,14 +5,17 @@ param(
     [string]$Sdk = "$env:LOCALAPPDATA\Android\Sdk",
     [string]$Jdk = "$env:ProgramFiles\Android\Android Studio\jbr",
     [string]$SigningKey,
-    [string]$SigningPassword = $env:ESTRATO_SIGNING_PASSWORD
+    [string]$SigningPassword = $env:ESTRATO_SIGNING_PASSWORD,
+    [string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $build = Join-Path $repo '.build'
 $deps = Join-Path $build 'deps'
-$dist = Join-Path $repo 'dist'
+$dist = if (!$OutputDirectory) { Join-Path $repo 'dist' }
+    elseif ([IO.Path]::IsPathRooted($OutputDirectory)) { [IO.Path]::GetFullPath($OutputDirectory) }
+    else { [IO.Path]::GetFullPath((Join-Path $repo $OutputDirectory)) }
 $web = Join-Path $build 'web'
 $vendor = Join-Path $web 'vendor'
 $nugetVersion = '1.0.4370.26'
@@ -49,7 +52,9 @@ $zip = ExtractTar 'fflate-0.8.3.tgz' 'fflate' @('package/umd/index.js','package/
 $pdf = ExtractTar 'jspdf-4.2.1.tgz' 'jspdf' @('package/dist/jspdf.umd.min.js','package/LICENSE')
 $scanner = ExtractTar 'jsqr-1.4.0.tgz' 'jsqr' @('package/dist/jsQR.js','package/LICENSE')
 $fonts = ExtractTar 'pdfjs-dist-4.10.38.tgz' 'pdf-fonts' @('package/standard_fonts/LiberationSans-Regular.ttf',
-    'package/standard_fonts/LiberationSans-Bold.ttf','package/standard_fonts/LICENSE_LIBERATION')
+    'package/standard_fonts/LiberationSans-Bold.ttf','package/standard_fonts/LICENSE_LIBERATION',
+    'package/standard_fonts/FoxitFixed.pfb','package/standard_fonts/LICENSE_FOXIT',
+    'package/legacy/build/pdf.min.mjs','package/legacy/build/pdf.worker.min.mjs','package/LICENSE')
 Copy-Item (Join-Path $repo 'app\*') $web -Force
 Copy-Item (Join-Path $sql 'package\dist\sql-wasm-browser.*') $vendor -Force
 Copy-Item (Join-Path $qr 'package\dist\qrcode.js') $vendor -Force
@@ -57,6 +62,11 @@ Copy-Item (Join-Path $zip 'package\umd\index.js') (Join-Path $vendor 'fflate.js'
 Copy-Item (Join-Path $pdf 'package\dist\jspdf.umd.min.js') $vendor -Force
 Copy-Item (Join-Path $scanner 'package\dist\jsQR.js') $vendor -Force
 Copy-Item (Join-Path $fonts 'package\standard_fonts\LiberationSans-*.ttf') $vendor -Force
+Copy-Item (Join-Path $fonts 'package\standard_fonts\FoxitFixed.pfb') $vendor -Force
+Copy-Item (Join-Path $fonts 'package\standard_fonts\LICENSE_FOXIT') (Join-Path $vendor 'LICENSE-Foxit.txt') -Force
+Copy-Item (Join-Path $fonts 'package\legacy\build\pdf.min.mjs') (Join-Path $vendor 'pdf-renderer.js') -Force
+Copy-Item (Join-Path $fonts 'package\legacy\build\pdf.worker.min.mjs') (Join-Path $vendor 'pdf-renderer.worker.js') -Force
+Copy-Item (Join-Path $fonts 'package\LICENSE') (Join-Path $vendor 'LICENSE-pdfjs.txt') -Force
 Copy-Item (Join-Path $sql 'package\LICENSE') (Join-Path $vendor 'LICENSE-sql.js.txt') -Force
 Copy-Item (Join-Path $repo 'platform\LICENSE-qrcode.txt') (Join-Path $vendor 'LICENSE-qrcode.txt') -Force
 Copy-Item (Join-Path $zip 'package\LICENSE') (Join-Path $vendor 'LICENSE-fflate.txt') -Force

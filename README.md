@@ -19,7 +19,9 @@ Em **Equipamentos → Locais**, registe os laboratórios e as obras onde existe 
 4. Envie o ensaio para revisão. Após aprovação, emita a ficha individual ou o relatório consolidado. A emissão arquiva os dados e o PDF A4 original. Para corrigir o boletim use **Retificar** e indique o motivo. O histórico conserva os dois documentos e a ligação entre eles.
 5. **Consultar QR** encontra a amostra ou verifica uma emissão contra o arquivo local. Pode usar a câmara quando disponível, selecionar uma imagem ou inserir o código. O QR do boletim contém o código e o resumo SHA-256. O Estrato verifica a assinatura do registo e a integridade do PDF arquivado.
 
-Para validar a rotina no laboratório, execute amostras de referência e use **Comparar com referência** na ficha do ensaio. O catálogo mostra a comparação, a tolerância, a versão do motor e a evidência registada pelo revisor.
+Na **Visão geral**, abra **Fila de trabalho** para consultar revisões, roturas pendentes até sete dias, relatórios por preparar ou retificar e rascunhos editáveis. Os filtros de obra e receção definem o conjunto de amostras. O filtro de técnico usa o responsável do ensaio ou, para relatórios, o responsável da amostra.
+
+Para validar a rotina no laboratório, execute amostras de referência e use **Comparar com referência** num ensaio aprovado. **Qualidade → Homologação** resume as comparações da versão em vigor. Os detalhes mostram a unidade, a tolerância, o motor, a evidência e o revisor. A aprovação de um método continua a exigir avaliação técnica das amostras e dos critérios aplicáveis.
 
 **Ensaios → Programa LAB_5** disponibiliza a matriz dos 70 procedimentos e permite exportá-la em Excel. As 58 fichas digitais deste programa passam para o boletim com o código, a revisão e o impresso do procedimento utilizado. O responsável regista a edição normativa que conferiu e a evidência da comparação antes de aprovar a ficha na instalação. [Referências, conciliações e cobertura do LAB_5](docs/programa-lab5.md).
 
@@ -33,9 +35,17 @@ Em amostras **Tout-venant**, abra **Dados S. · ABGE** para lançar os 11 ensaio
 
 ## Operação e arquivo
 
+Os 19 modelos PDF fornecidos têm grelhas vetoriais, legendas e posições próprias em A4. A pré-visualização e a impressão leem o PDF da emissão, e as novas fichas usam os dados institucionais cadastrados em **Empresa**. Os restantes métodos usam a ficha institucional geral. Consulte o [mapa dos modelos e das adaptações A4](docs/modelos-pdf.md).
+
+Em **Qualidade → Modelos PDF**, o revisor regista a aprovação ou a revogação da prova impressa de cada modelo. A pré-visualização indica o modelo geral ou o estado de conferência do impresso. Cada nova emissão conserva a identificação do modelo e o estado de conferência na data da assinatura.
+
+Nas listas de **Obras**, **Clientes**, **Amostras**, **Equipamentos**, **Ensaios** e **Relatórios**, abra **Ações**. A eliminação exige confirmação com motivo e fica disponível para registos elegíveis. Registos associados podem permanecer consultáveis em **Ver arquivados**. A reativação repõe o registo nas listas de trabalho. O arquivo de um registo conserva os seus vínculos.
+
+Um revisor pode iniciar uma correção a partir de um ensaio aprovado. A correção abre um novo rascunho e passa a valer após aprovação. A versão anterior fica no histórico da amostra. Se já existir emissão, use **Retificar** no documento anterior para gerar um novo PDF ligado ao original. A base migra para a versão 3 ao abrir. Use a versão 1.7 ou posterior para restaurar uma cópia criada após a migração.
+
 - A base SQLite está cifrada em repouso com DPAPI no Windows e AES-GCM no Android Keystore. O modo de pré-visualização em navegador destina-se a desenvolvimento e usa armazenamento Web local.
 - No Windows, o arquivo por omissão fica em `%LOCALAPPDATA%\EstratoLIMS`. No Android fica no armazenamento privado da aplicação.
-- A primeira gravação do dia guarda uma cópia da geração anterior, cifrada para o perfil/dispositivo. Use **Exportar cópia** para criar e verificar um ficheiro portátil com a sua palavra-passe. A cópia inclui contas, documentos, relatórios, PDFs arquivados e a chave de emissão. Na restauração, confirme o laboratório e a contagem de registos antes de substituir o arquivo ativo.
+- A primeira gravação do dia guarda uma cópia da geração anterior, cifrada para o perfil/dispositivo. Use **Exportar cópia** para criar um ficheiro portátil com a sua palavra-passe. **Verificar ficheiro** confirma o SQLite, a auditoria, as assinaturas e os PDFs arquivados sem substituir a base. A Visão geral avisa o administrador quando faltam verificações da própria instalação ou quando a última tem mais de sete dias. Na restauração, confira o laboratório e a contagem de registos antes de substituir o arquivo ativo. Para ensaiar a recuperação, restaure numa instalação de teste isolada.
 - A versão 1.3 migra a base anterior ao abrir. Use a mesma versão ou posterior para restaurar cópias exportadas após a atualização. A assinatura é verificada dentro do Estrato. A assinatura PAdES com certificado externo exige uma integração e um certificado da organização.
 - As transferências entre a interface e o armazenamento cifrado usam blocos. A exportação e a restauração de uma cópia portátil aceitam até 128 MB de ficheiro portátil. A capacidade prática no Android depende da memória disponível no dispositivo.
 - Uma instalação tem a sua própria base. IDs universais, metadados de versão e o histórico de alterações servem de base para futura sincronização. A transferência disponível é a cópia portátil, sem reconciliação entre arquivos divergentes.
@@ -53,6 +63,8 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 Use `-Platform Windows`, `-Platform Android` ou `-Platform Web` para compilar um alvo. O alvo Android usa SDK 36, Build Tools 36.0.0 e JDK do Android Studio. `-Sdk` e `-Jdk` aceitam caminhos alternativos. Guarde a chave de distribuição em local protegido. Para usar uma chave própria, passe `-SigningKey` e defina a variável `ESTRATO_SIGNING_PASSWORD` no processo de compilação. O alias é `estrato`. O script usa `.build` para dependências e arquivos temporários, e `dist` para os artefatos.
 
 `node --test tests/*.test.cjs` verifica os cálculos. Depois de compilar, `node tests/smoke.cjs --windows --lab5` verifica o fluxo Windows com dados fictícios e arquivo isolado, incluindo a referência no PDF e no XLSX. Use `--abge`, `--gama` ou `--concrete` para verificar os fluxos específicos. A execução sem `--windows` usa Edge sem janela.
+
+Para preparar uma edição para o GitHub, alinhe a versão em `Program.cs` e no manifesto Android e compile ambos os alvos com `-OutputDirectory dist/<versão>`. Execute o teste Windows com `--windows-dir=dist/<versão>/Windows-x64`, valide a migração de um arquivo fictício de uma edição anterior e instale o APK numa instância de teste Android em modo avião. Anexe o ZIP, o APK, os respetivos SHA-256 e as notas de alteração à mesma release quando for autorizada a publicação.
 
 ## Código
 

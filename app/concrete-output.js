@@ -3,8 +3,8 @@
   const S=LabStore,O=LabOutput,C=LabConcrete;
   const classes=value=>String(value||'').normalize('NFKC').replace(/\s+/g,'').toUpperCase();
   function entries() {
-    return S.query(`SELECT t.*,s.code sample_code,s.project,s.project_id,s.client FROM trials t
-      JOIN samples s ON s.id=t.sample WHERE t.method=? ORDER BY t.performed DESC,t.updated DESC`,[C.method]).map(row=>{
+    return S.query(`SELECT t.*,s.code sample_code,s.project,s.project_id,s.client FROM current_trials t
+      JOIN samples s ON s.id=t.sample WHERE s.archived=0 AND t.method=? ORDER BY t.performed DESC,t.updated DESC`,[C.method]).map(row=>{
       const {fields,groups}=JSON.parse(row.readings), calculation=JSON.parse(row.calculation);
       const measured=new Map((calculation.points||[]).map(p=>[p.cube,p]));
       const points=(groups.cubes||[]).filter(p=>p.cube).map(p=>measured.get(String(p.cube).trim())||
@@ -50,7 +50,8 @@
     const day=S.today();
     const data={kind:title,code:kind==='conformity'?C.conformityForm:title,lab:S.settings(),
       client:{name:''},sample:{code:title,received:day},trials:[],details:{},
-      register:{orientation:kind==='conformity'?'landscape':'portrait',scope:[scope,period].filter(Boolean).join(' · ')}};
+      register:{orientation:kind==='conformity'?'landscape':'portrait',scope:[scope,period].filter(Boolean).join(' · '),
+        work:project?scope:'',date:day}};
     const output=data.register;
     if(kind==='rupture') {
       const rows=concrete.flatMap(e=>e.points.filter(p=>inPeriod(p.scheduled,options) && (options.completed||p.strength==null))
@@ -80,7 +81,7 @@
       }).sort((a,b)=>a.e.fields.collected.localeCompare(b.e.fields.collected)||String(a.e.fields.sheet).localeCompare(String(b.e.fields.sheet),'pt',{numeric:true}));
       const stats=C.conformity(selected.map(row=>row.strength),LabCalcs.number(options.fck));
       const basis=options.mean ? 'Média dos cubos a 28 dias por betonagem' : 'Primeiro cubo registado a 28 dias por betonagem';
-      Object.assign(output,{scope:[output.scope,options.class].filter(Boolean).join(' · '),
+      Object.assign(output,{scope:[output.scope,options.class].filter(Boolean).join(' · '),concreteClass:options.class,prepared:S.actor()?.name,
         subtitle:basis,headers:['Cubo(s) n.º','Betonagem','Colheita','Ensaio','Idade (d)','Área (mm²)','Peso (kg)','Carga (kN)','Rc (MPa)'],
         weights:[34,25,30,30,18,25,25,25,27],digits:{8:2},rows:selected.map(({e,cubes,strength})=>{
           const one=cubes.length===1?cubes[0]:null;

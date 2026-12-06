@@ -119,3 +119,39 @@ milestones:
 - O destino autorizado é o repositório GitHub do projeto. A preparação de um portal externo foi retirada do código destinado ao repositório.
 - A preparação do primeiro commit inclui a aplicação, o código nativo, a compilação, os testes e a documentação. Bases locais, anexos de origem, chaves e artefatos de trabalho ficam fora do código versionado.
 - Os 16 testes passaram antes do envio. O GitHub recebeu o commit inicial `d38f6a3` na branch `main`. A release `v1.6.0` foi confirmada com 17 ativos, incluindo os dois instaladores e os 15 exemplos.
+
+## Limpeza local de skills
+
+- Foi mantida `file-style-conventions` nas quatro integrações locais. Cinco skills genéricas foram retiradas de 20 instalações ativas. Os originais e os ficheiros de configuração afetados foram guardados em `.build/skill-cleanup-20261206`.
+- O gestor atualizou os índices de Claude e Copilot ao detetar as remoções. A tentativa de ajuste manual encontrou `Índice inesperado` porque os índices já estavam atualizados. A verificação seguinte confirmou os dois índices e a remoção do gatilho Claude de atualização automática. A governação do projeto continua em `AGENTS.md` e `memory/`.
+
+## Revisão das ações sobre registos
+
+- Confirmado que a edição de Amostra e Obra fica no detalhe, e que a edição de leituras fica disponível para ensaios em rascunho. A revisão já oferece devolução e os relatórios emitidos oferecem retificação. A interface carece de ações explícitas de eliminação e arquivo para os registos principais.
+
+## Gestão de registos · versão 1.7.0
+
+- O menu Ações permite editar, eliminar com motivo, arquivar e reativar quando o estado, as ligações e o perfil permitem. A disposição móvel usa botões com alvo de 44 px. O SQLite preserva as ligações de registos arquivados e bloqueia a recriação de rascunhos eliminados.
+- Correções criam versões separadas de ensaios. A nova aprovação substitui o valor vigente e a retificação regista outro PDF, com o original verificável. A emissão reconstrói os dados a partir da base na transação. As consultas da interface passaram a usar uma entrada de leitura e o perfil devolvido à interface é uma cópia.
+- Os 16 testes passaram. O fluxo de ações, permissões, histórico e auditoria passou em Windows e Edge, incluindo ecrã móvel simulado. O primeiro teste Windows excedeu a espera por `sign` após fechar o diálogo enquanto a aprovação ainda atualizava o ecrã. A espera pelo detalhe aprovado resolveu a corrida no teste.
+- A cópia cifrada da edição 1.6 migrou para o esquema 3 com assinatura e auditoria verificadas. Passaram os fluxos Edge LAB_5, ABGE, gamadensímetro e betonagens. Compilados Windows e APK 1.7.0. A execução em Android físico continua por validar.
+
+## Fidelidade dos modelos PDF · versão 1.7.1
+
+- Reproduzidos 19 impressos com grelhas vetoriais e coordenadas da origem. Retirados valores, nomes, logótipos e gráficos históricos. As novas emissões usam os dados da instalação, fontes equivalentes e as curvas calculadas. A pré-visualização e a impressão usam o próprio PDF, renderizado localmente pelo PDF.js.
+- Uma verificação de texto encontrou cabeçalhos Obra com valor incorporado que eram excluídos por inteiro. O filtro passou a separar a legenda do valor antes de excluir a informação histórica. A comparação visual também identificou pontos antigos dos gráficos com preenchimento vetorial. Foram retirados, mantendo as grelhas e os pontos calculados pelo Estrato.
+- Gerados e conferidos 19 exemplos A4. Passaram os 17 testes e os fluxos Edge ABGE, gamadensímetro e betonagens. Foi confirmada a impressão A4 de uma página do Los Angeles. O arquivo assinado continua a devolver o original.
+- O primeiro build encontrou `IOException` na DLL WebView2 da instalação Windows aberta. A saída em `dist/1.7.1` permitiu gerar os dois pacotes. O APK passou pela verificação v2/v3. Os novos PDFs e a impressão foram validados no Edge, com execução nativa desta edição pendente.
+
+## Prioridades recomendadas para o piloto
+
+- Reexecutada a suíte da versão local com 17 testes aprovados. Recomendada a homologação dos métodos de maior utilização com amostras do laboratório, a aprovação visual e em papel dos impressos de referência nas aplicações nativas e uma recuperação de cópia portátil em instalação de teste antes do uso diário. A proposta mantém Equipamentos como módulo independente e adia a sincronização até existir uma necessidade operacional entre dispositivos.
+
+## Operação e validação do piloto · versão 1.8.0
+
+- Implementados atalhos e fila por obra, receção e técnico, com revisões, roturas pendentes, relatórios a preparar ou retificar e rascunhos editáveis. Equipamentos conserva o inventário e o seu fluxo de calibração e verificação em separado.
+- A vista de homologação distingue as comparações atuais das históricas. Os revisores podem aprovar ou revogar, com evidência, a prova de cada um dos 19 impressos A4. A preparação distingue o impresso de referência da ficha geral e a emissão arquiva os dados do modelo e a situação da conferência.
+- A cópia portátil é verificada sem substituir a base. A restauração verifica as assinaturas e os PDFs antes de gravar, e o aviso administrativo usa a data de criação e de verificação. Passaram os testes de palavra-passe errada, cópia alterada, reabertura e verificação de PDF e auditoria após restauro.
+- Passaram os 17 testes unitários e os fluxos Edge LAB_5, ABGE e betonagens, bem como o fluxo Windows WebView2 com base isolada. Corrigidos dois seletores do roteiro de teste e confinada ao Edge a asserção de dimensões de toque, uma vez que o WebView2 Windows não aplicou a simulação móvel da mesma maneira. O compilador encontrou `CS0016` por acesso concorrente ao executável. Uma saída de distribuição separada gerou o ZIP e o APK finais e os respetivos SHA-256. O APK passou pela verificação de assinaturas v2 e v3.
+- O ADB inicial falhou com `Cannot mkdir '\.android'`. Foi usado um diretório de teste explícito com uma instância isolada. A instalação no arranque a frio encontrou `device is still booting`, pelo que a segunda tentativa usou o snapshot de arranque rápido.
+- O pacote final abriu uma cópia Windows anterior com o boletim e a auditoria preservados. O Edge confirmou o ecrã de 412 px com alvos de 44 px. A imagem de arranque rápido permitiu instalar o APK com o modo avião ativo. A tentativa inicial de abrir a interface excedeu o tempo limite, e a captura mostrou um bloqueio do processo de sistema do emulador. A validação completa do fluxo Android continua pendente.

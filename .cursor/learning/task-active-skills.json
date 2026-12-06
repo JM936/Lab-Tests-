@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-06T02:08:05.913Z",
+  "proposalsGeneratedAt": "2026-12-06T02:08:00.603Z",
+  "source": "session-apply",
+  "activeSkills": [
+    "self-learning",
+    "file-style-conventions",
+    "skill-creator",
+    "skill-usage-insights",
+    "skill-feedback-adaptation",
+    "skill-official-updater"
+  ],
+  "ignoredSkills": []
+}

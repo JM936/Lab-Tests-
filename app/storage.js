@@ -170,9 +170,20 @@
     CREATE INDEX equipment_location ON equipment(location);
     CREATE INDEX specifications_project ON specifications(project_id,method);
     PRAGMA user_version=2;`;
+  const revision3 = `
+    ALTER TABLE clients ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1));
+    ALTER TABLE projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1));
+    ALTER TABLE samples ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1));
+    ALTER TABLE equipment ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1));
+    ALTER TABLE trials ADD COLUMN replaces TEXT REFERENCES trials;
+    CREATE UNIQUE INDEX trial_replacement ON trials(replaces) WHERE replaces IS NOT NULL;
+    CREATE VIEW current_trials AS SELECT t.* FROM trials t WHERE NOT EXISTS (
+      SELECT 1 FROM trials successor WHERE successor.replaces=t.id AND successor.status='Aprovado');
+    CREATE INDEX audit_record_action ON audit(entity,record,action);
+    PRAGMA user_version=3;`;
   let SQL, db, durable, actor = null, queue = Promise.resolve(), attempts = 0, nextLogin = 0;
-  const query = (sql, args = []) => {
-    const stmt = db.prepare(sql);
+  const query = (sql, args = [], source = db) => {
+    const stmt = source.prepare(sql);
     try {
       stmt.bind(args.map(x => x === undefined ? null : x));
       const rows = [];
@@ -180,7 +191,11 @@
       return rows;
     } finally { stmt.free(); }
   };
-  const one = (sql, args) => query(sql, args)[0];
+  const one = (sql, args, source) => query(sql, args, source)[0];
+  function read(sql, args) {
+    if (!/^\s*SELECT\b/i.test(sql) && !/^\s*PRAGMA\s+user_version\s*;?\s*$/i.test(sql)) throw new Error('A consulta é apenas de leitura.');
+    return query(sql,args);
+  }
   const get = key => one('SELECT value FROM meta WHERE key=?', [key])?.value;
   const set = (key, value) => db.run('INSERT INTO meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', [key, value]);
   const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Luanda', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
@@ -210,13 +225,14 @@
     const candidate = new SQL.Database(binary);
     try {
       const version = candidate.exec('PRAGMA user_version')[0].values[0][0];
-      if (binary && (![1, 2].includes(version) ||
+      if (binary && (![1, 2, 3].includes(version) ||
           candidate.exec('PRAGMA quick_check')[0].values[0][0] !== 'ok')) throw new Error('Base incompatível ou danificada.');
       candidate.run('PRAGMA foreign_keys=ON');
-      if (version < 2) {
+      if (version < 3) {
         candidate.run('BEGIN;');
         if (!binary) candidate.run(schema);
-        candidate.run(revision2);
+        if (version < 2) candidate.run(revision2);
+        candidate.run(revision3);
         candidate.run('COMMIT;');
       }
     } catch (error) { candidate.close(); throw error; }
@@ -310,6 +326,88 @@
     specifications: { fields: 'method client material metric min max rule uncertainty source revision active project_id', roles: ['Admin', 'Revisor'] },
     issues: { fields: 'code sample name severity status owner due action', roles: ['Admin', 'Revisor', 'Técnico'], prefix: 'NC' },
   };
+  const archiveDependencies = {
+    clients: [['samples','client','Amostras'],['projects','client','Obras'],['specifications','client','Critérios']],
+    projects: [['samples','project_id','Amostras'],['work_plan','project_id','Plano de ensaios'],['specifications','project_id','Critérios']],
+    samples: [['trials','sample','Ensaios'],['reports','sample','Relatórios'],['issues','sample','Ocorrências']],
+    equipment: [['equipment_events','equipment','Eventos de equipamento'],['trials','equipment','Ensaios históricos']],
+    trials: [['method_checks','trial','Comparações de referência'],['trials','replaces','Correções']],
+  };
+  const isReviewer = () => ['Admin','Revisor'].includes(role());
+  const administrativeRecord = table => Object.hasOwn(archiveDependencies,table) && table!=='trials';
+  const archived = (table,id) => id && Boolean(one('SELECT archived FROM '+table+' WHERE id=?',[id])?.archived);
+  function recordActions(table,id) {
+    if(!Object.hasOwn(archiveDependencies,table)) throw new Error('Registo desconhecido.');
+    const row=one('SELECT * FROM '+table+' WHERE id=?',[id]);
+    if(!row) throw new Error('O registo já não existe.');
+    const links=archiveDependencies[table].flatMap(([target,column,label])=>{
+      const count=one('SELECT COUNT(*) count FROM '+target+' WHERE '+column+'=?',[id]).count;
+      return count ? [{label,count}] : [];
+    });
+    if(table==='trials') {
+      const blocked=archived('samples',row.sample);
+      const edit=!blocked && row.status==='Rascunho' && (isReviewer() || row.technician===actor?.id);
+      if(edit) {
+        const count=query('SELECT snapshot FROM reports WHERE sample=?',[row.sample])
+          .filter(r=>JSON.parse(r.snapshot).trials?.some(t=>t.id===id)).length;
+        if(count) links.push({label:'Relatórios',count});
+      }
+      return {edit,remove:edit&&!links.length,links,review:!blocked&&isReviewer()&&row.status==='Em revisão',
+        successor:one('SELECT id,status FROM trials WHERE replaces=?',[id]),
+        correct:!blocked&&isReviewer()&&row.status==='Aprovado'};
+    }
+    return {links,edit:!row.archived && tables[table].roles.includes(role()),
+      remove:isReviewer()&&!row.archived&&!links.length,archive:isReviewer()&&!row.archived,restore:isReviewer()&&Boolean(row.archived)};
+  }
+  function denyRecreation(table,id) {
+    if(one("SELECT seq FROM audit WHERE entity=? AND record=? AND action='Eliminação' LIMIT 1",[table,id])) {
+      throw new Error('O registo foi eliminado. Abra um novo formulário.');
+    }
+  }
+  async function changeRecord(table,id,action,reason) {
+    requireRole('Admin','Revisor','Técnico');
+    if(!['remove','archive','restore'].includes(action) || typeof reason!=='string' || !reason.trim() || reason.length>2000) {
+      throw new Error('Indique um motivo válido até 2000 caracteres.');
+    }
+    return atomic(async()=>{
+      const access=recordActions(table,id);
+      if(!access[action]) throw new Error(access.links.length && action==='remove' ?
+        'O registo tem dados associados. Consulte as ligações antes de continuar.' : 'O seu perfil ou o estado do registo impede esta operação.');
+      const row=one('SELECT * FROM '+table+' WHERE id=?',[id]);
+      const summary={motivo:reason.trim(),codigo:row.code||row.name||row.method};
+      if(action==='remove') {
+        if(table==='samples') {
+          db.run('DELETE FROM sample_plan WHERE sample=?',[id]);
+          db.run('DELETE FROM meta WHERE key=?',['abge-info:'+id]);
+        }
+        db.run('DELETE FROM '+table+' WHERE id=?',[id]);
+        await log(table,id,'Eliminação',summary);
+      } else {
+        db.run('UPDATE '+table+' SET archived=?,updated=? WHERE id=?',[action==='archive'?1:0,now(),id]);
+        await log(table,id,action==='archive'?'Arquivo':'Reativação',summary);
+      }
+    });
+  }
+  function latestTrial(id) {
+    let trial=id, next;
+    while((next=one("SELECT id FROM trials WHERE replaces=? AND status='Aprovado'",[trial]))) trial=next.id;
+    return trial;
+  }
+  async function correctTrial(id,reason) {
+    requireRole('Admin','Revisor');
+    if(typeof reason!=='string'||!reason.trim()||reason.length>2000) throw new Error('Indique o motivo da correção até 2000 caracteres.');
+    return atomic(async()=>{
+      requireRole('Admin','Revisor');
+      const access=recordActions('trials',id);
+      if(!access.correct || access.successor) throw new Error('Este ensaio já tem uma correção ou não pode ser corrigido.');
+      const trial=one('SELECT * FROM trials WHERE id=?',[id]);
+      if(!LabCalcs.definitions[trial.method]) throw new Error('O método de origem já não está disponível.');
+      const replacement=uid();
+      upsert('trials',{...trial,id:replacement,replaces:id,equipment:null,status:'Rascunho',reviewer:null,reviewed:null,updated:now()});
+      await log('trials',replacement,'Correção iniciada',{anterior:id,motivo:reason.trim()});
+      return replacement;
+    });
+  }
   function equipmentChecks(equipment, date = today()) {
     const types = equipment.controls === 'Ambas' ? ['Calibração','Verificação'] : [equipment.controls];
     return types.filter(kind => kind !== 'Nenhuma').map(kind => {
@@ -341,8 +439,15 @@
       requireRole(...meta.roles);
       const id = data.id || uid();
       const before = one('SELECT * FROM ' + table + ' WHERE id=?', [id]);
+      if(administrativeRecord(table)) {
+        if(!before) denyRecreation(table,id);
+        if(before?.archived) throw new Error('Reative o registo antes de o editar.');
+      }
       const row = { id };
       for (const field of meta.fields.split(' ')) row[field] = data[field] ?? null;
+      for (const [field,target] of [['client','clients'],['project_id','projects'],['equipment','equipment'],['sample','samples']]) {
+        if(row[field]!==before?.[field] && archived(target,row[field])) throw new Error('Selecione um registo ativo para esta associação.');
+      }
       if (meta.prefix && !row.code) {
         do { row.code = sequence(table, meta.prefix); }
         while (one('SELECT id FROM ' + table + ' WHERE code=?', [row.code]));
@@ -359,6 +464,7 @@
         if (definition.quality || definition.abge) set('approval-context:' + id, approvalContext(definition));
       }
       if (table === 'equipment_events') {
+        if(archived('equipment',row.equipment)) throw new Error('Reative o equipamento antes de registar eventos.');
         if (!['Calibração','Verificação','Manutenção'].includes(row.kind) || !row.date) throw new Error('Indique o tipo e a data do evento.');
         if (row.due && row.date > row.due) throw new Error('A validade deve ser igual ou posterior à data do evento.');
         if (row.kind !== 'Manutenção') {
@@ -387,6 +493,7 @@
       }
       if (table === 'work_plan') {
         if (!row.project_id || !row.material || !LabCalcs.definitions[row.method]) throw new Error('Selecione a obra, o material e o método.');
+        if(archived('projects',row.project_id)) throw new Error('Reative a obra antes de editar o plano.');
         row.active = row.active ? 1 : 0;
       }
       if (table === 'samples') {
@@ -472,11 +579,14 @@
       const definition = LabCalcs.definitions[data.method];
       const technician = one('SELECT id FROM accounts WHERE id=? AND active=1', [data.technician]);
       if (!sample || !definition || !technician || !data.performed) throw new Error('Indique a amostra, o método, o técnico e a data.');
+      if(sample.archived) throw new Error('Reative a amostra antes de alterar os ensaios.');
       if (data.performed < (sample.collected || sample.received)) throw new Error('A execução deve ser posterior à colheita ou receção.');
       if (role() === 'Técnico' && actor.id !== technician.id) throw new Error('Atribua o ensaio à sua conta.');
       const id = data.id || uid();
       const before = one('SELECT * FROM trials WHERE id=?', [id]);
       if (before && (before.status !== 'Rascunho' || (role() === 'Técnico' && before.technician !== actor.id))) throw new Error('Este registo está protegido.');
+      if (before && (before.sample!==sample.id || before.method!==data.method)) throw new Error('A amostra e o método do ensaio são fixos.');
+      if (!before) denyRecreation('trials',id);
       const calculated = LabCalcs.calculate(data.method, data.readings);
       if (data.method===LabConcrete.method && data.readings.fields.collected && data.readings.fields.collected > data.performed) {
         throw new Error('A data do registo deve ser igual ou posterior à colheita da betonagem.');
@@ -513,7 +623,7 @@
     return atomic(async()=>{
       requireRole('Admin','Revisor','Técnico');
       const sample = one('SELECT * FROM samples WHERE id=?',[sampleId]);
-      if (!sample) throw new Error('Amostra não encontrada.');
+      if (!sample || sample.archived) throw new Error('Selecione uma amostra ativa.');
       const pending = query(`SELECT method FROM sample_plan p WHERE sample=?
         AND NOT EXISTS (SELECT 1 FROM trials t WHERE t.sample=p.sample AND t.method=p.method) ORDER BY method`,[sampleId]);
       for (const {method} of pending) {
@@ -536,6 +646,7 @@
       requireRole('Admin', 'Revisor');
       const row = one('SELECT * FROM trials WHERE id=?', [id]);
       if (!row || row.status !== 'Em revisão') throw new Error('O ensaio precisa de estar em revisão.');
+      if(archived('samples',row.sample)) throw new Error('Reative a amostra antes de rever os ensaios.');
       if (approve) {
         if (JSON.parse(get('settings')).separateReview && row.technician === actor.id) {
           throw new Error('Este ensaio deve ser aprovado por outro revisor.');
@@ -567,7 +678,7 @@
     return atomic(async()=>{
       requireRole('Admin','Revisor');
       const trial = one('SELECT * FROM trials WHERE id=?',[trialId]);
-      if (!trial) throw new Error('Ensaio não encontrado.');
+      if (!trial || trial.status!=='Aprovado') throw new Error('A comparação exige um ensaio aprovado com resultados fixos.');
       const measurement = JSON.parse(trial.calculation).results.find(r=>r.id===data.metric);
       const expected=LabCalcs.number(data.expected), tolerance=LabCalcs.number(data.tolerance);
       if (!Number.isFinite(measurement?.value) || !Number.isFinite(expected) || !Number.isFinite(tolerance) || tolerance<0 ||
@@ -579,6 +690,24 @@
       upsert('method_checks',row);
       await log('method_checks',row.id,'Comparação de referência',row);
       return row.passed;
+    });
+  }
+  function pdfApproval(id) {
+    return JSON.parse(get('pdf-approval:'+LabPdfForms.revision+':'+id) || 'null');
+  }
+  async function reviewPdfModel(id,record) {
+    return atomic(async()=>{
+      requireRole('Admin','Revisor');
+      if (!Object.hasOwn(LabPdfForms.models,id)) throw new Error('O modelo não tem um impresso de referência.');
+      if (typeof record.evidence!=='string' || !record.evidence.trim() || record.evidence.length>1000 ||
+          ![true,false].includes(record.accepted)) throw new Error('Registe a evidência da conferência em A4.');
+      const previous=pdfApproval(id);
+      if (!record.accepted && !previous?.accepted) throw new Error('Este modelo não tem aprovação ativa.');
+      const approval={accepted:record.accepted,evidence:record.evidence.trim(),
+        reviewer:actor.name,date:now()};
+      set('pdf-approval:'+LabPdfForms.revision+':'+id,JSON.stringify(approval));
+      await log('pdf-models',id,approval.accepted?'Modelo A4 aprovado':'Aprovação A4 revogada',
+        {...approval,revision:LabPdfForms.revision});
     });
   }
   async function settingsSave(settings) {
@@ -598,7 +727,7 @@
     requireRole('Admin','Revisor','Técnico');
     await atomic(async()=>{
       requireRole('Admin','Revisor','Técnico');
-      if (!one('SELECT id FROM samples WHERE id=?',[sample])) throw new Error('Amostra não encontrada.');
+      if (!one('SELECT id FROM samples WHERE id=? AND archived=0',[sample])) throw new Error('Selecione uma amostra ativa.');
       const before=abgeInfo(sample);
       const keys=['lane','offset','depth','application','plant','roadClass','pavement','unified','satcc'];
       const after=Object.fromEntries(keys.map(k=>[k,String(data[k]??'').trim()]));
@@ -612,14 +741,20 @@
     requireRole('Admin', 'Revisor');
     return atomic(async () => {
       requireRole('Admin', 'Revisor');
+      if(!['Ficha','Relatório'].includes(snapshot.kind) || (snapshot.kind==='Ficha' && !snapshot.trials?.[0]?.id)) {
+        throw new Error('Selecione um documento válido para emissão.');
+      }
+      snapshot=LabOutput.snapshot(snapshot.sample.id,snapshot.kind==='Ficha'?snapshot.trials[0].id:'',snapshot.details);
       const source = replacementId ? one('SELECT * FROM reports WHERE id=?',[replacementId]) : null;
       if (replacementId && (!source || source.sample !== snapshot.sample.id || source.kind !== snapshot.kind ||
-          (snapshot.kind === 'Ficha' && JSON.parse(source.snapshot).trials[0].id !== snapshot.trials[0].id) ||
+          (snapshot.kind === 'Ficha' && latestTrial(JSON.parse(source.snapshot).trials[0].id) !== snapshot.trials[0].id) ||
           one('SELECT id FROM reports WHERE replaces=?',[replacementId]) || !snapshot.details.correction?.trim())) {
         throw new Error('A retificação precisa do mesmo âmbito, de um motivo e de um boletim que ainda esteja em vigor.');
       }
       const id = uid(), code = sequence('reports', snapshot.kind === 'Ficha' ? 'FE' : 'RL'), signed = now();
+      const model = LabPdfForms.describe(snapshot);
       const data = { ...snapshot, code, signed, signer: actor.name, signerTitle: actor.title, site: get('site'),
+        pdfModel:{...model,approved:Boolean(pdfApproval(model.id)?.accepted)},
         ...(source ? { replacesCode:source.code } : {}) };
       const json = JSON.stringify(data);
       const h = await digest(json);
@@ -635,11 +770,11 @@
       return row;
     });
   }
-  async function archivedPdf(row) {
-    const file = one('SELECT * FROM report_files WHERE report=?',[row.id]);
+  async function archivedPdf(row, source = db, publicKey) {
+    const file = one('SELECT * FROM report_files WHERE report=?',[row.id],source);
     if (!file) return null;
     const content = bytes(file.content);
-    const key = await crypto.subtle.importKey('jwk',JSON.parse(get('signing-public')),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+    const key = publicKey || await verificationKey(source);
     if (file.digest !== await binaryDigest(content) || !await crypto.subtle.verify({ name:'ECDSA',hash:'SHA-256' },key,
       bytes(file.signature),encoder.encode(row.digest + ':' + file.digest))) throw new Error('O PDF arquivado não passou a verificação de integridade.');
     return content;
@@ -647,14 +782,17 @@
   async function verifyReport(code, hash) {
     const row = one('SELECT * FROM reports WHERE code=? COLLATE NOCASE', [code]);
     if (!row) return null;
-    const key = await crypto.subtle.importKey('jwk', JSON.parse(get('signing-public')), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-    const ok = row.digest === await digest(row.snapshot) && (!hash || hash === row.digest) &&
-      await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, bytes(row.signature), encoder.encode(row.snapshot));
+    const ok = (!hash || hash === row.digest) && await reportSignature(row,await verificationKey(db));
     return { row, ok };
   }
-  async function verifyAudit() {
+  const verificationKey = source => crypto.subtle.importKey('jwk',
+    JSON.parse(one("SELECT value FROM meta WHERE key='signing-public'",[],source).value),
+    {name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+  const reportSignature = async (row,key) => row.digest === await digest(row.snapshot) &&
+    await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,bytes(row.signature),encoder.encode(row.snapshot));
+  async function verifyAudit(source = db) {
     let previous = '';
-    for (const e of query('SELECT * FROM audit ORDER BY seq')) {
+    for (const e of query('SELECT * FROM audit ORDER BY seq',[],source)) {
       const hash = await digest(JSON.stringify([e.id, e.actor, e.date, e.entity, e.record, e.action, e.change, e.previous]));
       if (e.previous !== previous || e.hash !== hash) return { ok: false, seq: e.seq };
       previous = hash;
@@ -664,50 +802,94 @@
   async function backup(password) {
     requireRole('Admin');
     passwordValidation(password);
-    await atomic(() => log('backup', get('site'), 'Cópia portátil', {}));
+    await atomic(() => {
+      requireRole('Admin');
+      return log('backup', get('site'), 'Cópia portátil', {});
+    });
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const key = await keyFrom(password, salt, ['encrypt']);
     await queue;
+    requireRole('Admin');
     const raw = durable;
+    if (4 * Math.ceil((raw.length+16)/3) + 128 > backupLimit) throw new Error('A base excede a capacidade da cópia portátil.');
     const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode('ESTRATO-1') }, key, raw);
     return encoder.encode(JSON.stringify({ format: 'ESTRATO-1', salt: b64(salt), iv: b64(iv), data: b64(new Uint8Array(encrypted)) }));
   }
-  async function acknowledgeBackup() {
+  async function recordVerifiedBackup(info) {
     requireRole('Admin');
     await atomic(async()=>{
       requireRole('Admin');
-      set('portable-backup',today());
-      await log('backup',get('site'),'Cópia portátil guardada',{});
+      if (info.site !== get('site')) return;
+      set('verified-backup',JSON.stringify({verified:now(),created:info.created}));
+      await log('backup',get('site'),'Cópia portátil verificada',
+        {created:info.created,samples:info.samples,reports:info.reports,pdfs:info.pdfs});
     });
   }
+  async function exportBackup(password) {
+    const content = await backup(password);
+    const info = await inspectBackup(content,password);
+    requireRole('Admin');
+    if (!await saveFile('Estrato-' + today() + '.estrato','application/octet-stream',content)) return false;
+    await recordVerifiedBackup(info);
+    return true;
+  }
+  const backupLimit = 128 * 1024 * 1024;
   async function decryptBackup(content,password) {
     if (hasAccounts()) requireRole('Admin');
-    const parsed = JSON.parse(decoder.decode(content));
-    if (parsed.format !== 'ESTRATO-1') throw new Error('Formato de cópia incompatível.');
+    passwordValidation(password);
+    if (!(content instanceof Uint8Array) || content.length>backupLimit) throw new Error('A cópia portátil excede o tamanho suportado.');
+    let parsed;
+    try { parsed = JSON.parse(decoder.decode(content)); } catch { throw new Error('Formato de cópia incompatível.'); }
+    if (parsed?.format !== 'ESTRATO-1' || typeof parsed.data!=='string' || typeof parsed.salt!=='string' ||
+        typeof parsed.iv!=='string' || parsed.salt.length!==24 || parsed.iv.length!==16) throw new Error('Formato de cópia incompatível.');
     const key = await keyFrom(password, bytes(parsed.salt), ['decrypt']);
     let data;
     try {
       data = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(parsed.iv),
         additionalData: encoder.encode('ESTRATO-1') }, key, bytes(parsed.data)));
     } catch { throw new Error('Palavra-passe inválida ou cópia danificada.'); }
-    return open(data);
-  }
-  async function inspectBackup(content,password) {
-    if (hasAccounts()) requireRole('Admin');
-    const source = await decryptBackup(content,password);
+    const candidate = open(data);
     try {
-      const lab = source.exec("SELECT value FROM meta WHERE key='settings'")[0]?.values[0]?.[0];
-      return { laboratory:lab ? JSON.parse(lab).name : '',samples:source.exec('SELECT COUNT(*) FROM samples')[0].values[0][0],
-        reports:source.exec('SELECT COUNT(*) FROM reports')[0].values[0][0] };
-    } finally { source.close(); }
+      if (candidate.exec('PRAGMA foreign_key_check').length) throw new Error('A cópia contém vínculos inválidos.');
+      const audit = await verifyAudit(candidate);
+      if (!audit.ok) throw new Error('A cadeia de auditoria da cópia diverge no evento ' + audit.seq + '.');
+      const reports = query('SELECT id,code,digest,snapshot,signature FROM reports',[],candidate);
+      const site = one("SELECT value FROM meta WHERE key='site'",[],candidate)?.value;
+      if (!site || !one("SELECT 1 FROM accounts WHERE role='Admin' AND active=1 LIMIT 1",[],candidate)) {
+        throw new Error('A cópia não contém uma instalação com administração ativa.');
+      }
+      const key = await verificationKey(candidate);
+      const expected = new Set(query(`SELECT record,change FROM audit WHERE entity='reports'
+        AND action IN ('Emissão assinada','Retificação assinada')`,[],candidate)
+        .filter(e=>JSON.parse(e.change).pdf).map(e=>e.record));
+      let pdfs = 0;
+      for (const row of reports) {
+        if (!await reportSignature(row,key)) throw new Error('Falhou a assinatura do boletim ' + row.code + '.');
+        if (await archivedPdf(row,candidate,key)) pdfs++;
+        else if (expected.has(row.id)) throw new Error('Falta o PDF arquivado do boletim ' + row.code + '.');
+      }
+      const lab = one("SELECT value FROM meta WHERE key='settings'",[],candidate)?.value;
+      const created = one("SELECT date FROM audit WHERE entity='backup' AND action='Cópia portátil' ORDER BY seq DESC LIMIT 1",[],candidate)?.date || null;
+      return { candidate,info:{ site,created,laboratory:lab ? JSON.parse(lab).name : '',
+        samples:one('SELECT COUNT(*) n FROM samples',[],candidate).n,reports:reports.length,pdfs } };
+    } catch (error) { candidate.close(); throw error; }
+  }
+  async function inspectBackup(content,password,recordVerification = false) {
+    const {candidate,info} = await decryptBackup(content,password);
+    try {
+      if (hasAccounts()) requireRole('Admin');
+      if (recordVerification) await recordVerifiedBackup(info);
+      return info;
+    } finally { candidate.close(); }
   }
   async function restore(content, password) {
     if (hasAccounts()) requireRole('Admin');
-    const candidate = await decryptBackup(content,password);
+    const {candidate} = await decryptBackup(content,password);
     const operation = queue.then(async () => {
       try {
         if (hasAccounts()) requireRole('Admin');
+        candidate.run("DELETE FROM meta WHERE key='verified-backup'");
         const data = candidate.export();
         await persist(data);
         db.close();
@@ -721,9 +903,10 @@
     await operation;
   }
   const hasAccounts = () => Boolean(one('SELECT id FROM accounts LIMIT 1'));
-  globalThis.LabStore = { init, hasAccounts, setup, login, logout: () => { actor = null; }, actor: () => actor,
-    save, accountSave, trialSave, startPlan, blankReadings, review, checkReference, query, one, settingsSave, settings: () => JSON.parse(get('settings') || '{}'),
+  globalThis.LabStore = { init, hasAccounts, setup, login, logout: () => { actor = null; }, actor: () => actor && {...actor},
+    save, accountSave, trialSave, startPlan, blankReadings, review, checkReference, query:read, one:(sql,args)=>read(sql,args)[0],
+    recordActions, changeRecord, correctTrial, latestTrial, settingsSave, settings: () => JSON.parse(get('settings') || '{}'),
     issueReport, verifyReport, archivedPdf, verifyAudit, criteria, methodApproval, backup, inspectBackup, restore, today, host, b64, bytes, encoder, publicAccount, equipmentChecks,
-    acknowledgeBackup, lastPortableBackup:()=>get('portable-backup'), abgeInfo, saveAbgeInfo,
+    exportBackup, backupLimit,lastVerifiedBackup:()=>JSON.parse(get('verified-backup') || 'null'), abgeInfo, saveAbgeInfo,pdfApproval,reviewPdfModel,
     saveFile, platform: android ? 'android' : windows ? 'windows' : 'preview' };
 })();

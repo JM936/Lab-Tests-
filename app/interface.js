@@ -11,10 +11,14 @@
   const rows = (table, order = 'updated DESC') => S.query('SELECT * FROM ' + table + ' ORDER BY ' + order);
   const record = (table, id) => S.one('SELECT * FROM ' + table + ' WHERE id=?', [id]);
   const accountOptions = () => S.query('SELECT id,name FROM accounts WHERE active=1 ORDER BY name').map(x => [x.id, x.name]);
-  const clientOptions = () => rows('clients', 'name').map(x => [x.id, x.name]);
-  const sampleOptions = () => rows('samples').map(x => [x.id, x.code + ' · ' + x.material]);
-  const eqOptions = () => rows('equipment', 'name').map(x => [x.id, x.code + ' · ' + x.name]);
-  const projectOptions = client => rows('projects','name').filter(p=>!client || p.client===client).map(p=>[p.id,p.code + ' · ' + p.name]);
+  const inUse = (table, order, keep) => rows(table,order).filter(x=>!x.archived || x.id===keep);
+  const clientOptions = keep => inUse('clients','name',keep).map(x => [x.id, x.name + (x.archived?' · Arquivado':'')]);
+  const sampleOptions = keep => inUse('samples',undefined,keep).map(x => [x.id, x.code + ' · ' + x.material]);
+  const eqOptions = () => inUse('equipment','name').map(x => [x.id, x.code + ' · ' + x.name]);
+  const projectOptions = (client,keep) => inUse('projects','name',keep).filter(p=>!client || p.client===client)
+    .map(p=>[p.id,p.code + ' · ' + p.name + (p.archived?' · Arquivada':'')]);
+  const recordKinds = {samples:['Amostra','sample'],clients:['Cliente','client'],projects:['Obra','project'],
+    equipment:['Equipamento','equipment'],trials:['Ensaio','trial'],reports:['Relatório','report']};
   const locationName = id => {
     const location = id ? record('locations',id) : null;
     return location ? location.kind + ' · ' + location.name : 'Por localizar';
@@ -45,6 +49,8 @@
     layers: 'M12 2L2 7l10 5 10-5z M2 12l10 5 10-5 M2 17l10 5 10-5',
     logout: 'M11 3H4v18h7 M9 12h12 M16 7l5 5-5 5',
     edit: 'M4 16l-1 5 5-1L21 7l-4-4z M14 6l4 4',
+    more: 'M4 12h1 M11.5 12h1 M19 12h1', archive: 'M3 4h18v4H3z M5 8v12h14V8 M10 12h4',
+    trash: 'M3 6h18 M8 6V3h8v3 M6 6l1 14h10l1-14 M10 10v6 M14 10v6',
   };
   const ico = (name, cls = '') => '<svg class="icon ' + cls + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + iconNames[name] + '"/></svg>';
   const btn = (label, action, icon, kind = 'secondary', extra = '') => '<button type="button" class="btn ' + kind + '" data-action="' +
@@ -89,10 +95,16 @@
       (detail ? '<p>' + E(detail) + '</p>' : '') + action + '</div>';
   }
   const openButton = (group, id, title = 'Abrir') => btn(title, group + ':' + id, 'arrow', 'ghost small');
+  const recordLink = (group,id,label) => btn(label,group+':'+id,null,'record-link');
+  const manageButton = (table,id) => btn('Ações','record-menu:'+table+':'+id,'more','ghost small record-button','aria-haspopup="dialog"');
+  const archiveFilter = () => btn(state.archive?'Ver ativos':'Ver arquivados','archive-filter','archive','secondary small',
+    'aria-pressed="'+Boolean(state.archive)+'"');
+  const archiveMatch = row => Boolean(row.archived)===Boolean(state.archive);
   const td = (v, cls = '') => '<td class="' + cls + '">' + v + '</td>';
   const cells = array => '<tr>' + array.map(v => td(v)).join('') + '</tr>';
   function table(headers, html, fallback) {
-    return html.length ? '<div class="table-wrap"><table><thead><tr>' + headers.map(h => '<th scope="col">' + E(h) + '</th>').join('') +
+    return html.length ? '<div class="table-wrap"><table' + (headers.at(-1)==='Ações'?' class="record-table"':'') +
+      '><thead><tr>' + headers.map(h => '<th scope="col">' + E(h) + '</th>').join('') +
       '</tr></thead><tbody>' + html.join('') + '</tbody></table></div>' : fallback;
   }
   const normalize = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -141,28 +153,97 @@
       '<div class="auth-foot"><i></i> Base de dados local</div></div></main></div>';
   }
   function sampleState(id) {
-    const q = S.query('SELECT method,status FROM trials WHERE sample=?', [id]);
+    const q = S.query('SELECT method,status FROM current_trials WHERE sample=?', [id]);
     const plan = S.query('SELECT method FROM sample_plan WHERE sample=?',[id]);
     if (!q.length) return 'Recebida';
     if (q.every(r => r.status === 'Aprovado') && plan.every(p=>q.some(r=>r.method===p.method))) return 'Concluída';
     return q.some(r => r.status === 'Em revisão') ? 'Em revisão' : 'Em ensaio';
   }
-  function sampleRows(list) {
-    return list.map(s => cells([
-      '<strong>' + E(s.code) + '</strong><small class="cell-sub">' + E(s.origin || s.project || '') + '</small>',
-      E(s.material), E(s.clientName || record('clients', s.client)?.name), O.date(s.received),
-      flag(sampleState(s.id), sampleState(s.id) === 'Concluída' ? 'good' : 'muted'), openButton('sample', s.id),
-    ]));
+  function sampleRows(list, actions=false) {
+    return list.map(s => {
+      const status=s.archived?'Arquivada':sampleState(s.id);
+      return cells([
+        (actions?recordLink('sample',s.id,s.code):'<strong>'+E(s.code)+'</strong>')+'<small class="cell-sub">' + E(s.origin || s.project || '') + '</small>',
+        E(s.material), E(s.clientName || record('clients', s.client)?.name), O.date(s.received),
+        flag(status,status==='Concluída'?'good':'muted'),actions?manageButton('samples',s.id):openButton('sample',s.id),
+      ]);
+    });
   }
-  let dashboardProject = '', dashboardPeriod = '';
+  let dashboardProject = '', dashboardPeriod = '', queueTechnician = '', queueTab = 'review', queueLimit = 5;
+  function workQueue(samples,trials,day) {
+    const sampleMap = new Map(samples.map(s=>[s.id,s]));
+    const groupBySample = records => {
+      const map = new Map();
+      for (const row of records) {
+        if (!map.has(row.sample)) map.set(row.sample,[]);
+        map.get(row.sample).push(row);
+      }
+      return map;
+    };
+    const bySample = groupBySample(trials);
+    const plans = groupBySample(S.query('SELECT sample,method FROM sample_plan'));
+    const existing = new Map(S.query(`SELECT id,sample,signed FROM reports r WHERE kind='Relatório'
+      AND NOT EXISTS(SELECT 1 FROM reports next WHERE next.replaces=r.id) ORDER BY signed,id`).map(r=>[r.sample,r]));
+    const accounts = new Map(S.query('SELECT id,name FROM accounts').map(a=>[a.id,a.name]));
+    const techMatch = id => !queueTechnician || id===queueTechnician;
+    const entry = (t,action,label,deadline) => {
+      const s = sampleMap.get(t.sample);
+      return {title:C.definitions[t.method]?.name || t.method, detail:[s.code,s.project,accounts.get(t.technician)].filter(Boolean).join(' · '),
+        deadline,action,label};
+    };
+    const assigned = trials.filter(t=>techMatch(t.technician));
+    const reviews = assigned.filter(t=>t.status==='Em revisão').reverse()
+      .map(t=>entry(t,'trial:'+t.id,reviewer()?'Rever':'Consultar',sampleMap.get(t.sample).due))
+      .sort((a,b)=>(a.deadline||'9999').localeCompare(b.deadline||'9999'));
+    const drafts = assigned.filter(t=>t.status==='Rascunho' && (reviewer() || t.technician===S.actor().id))
+      .map(t=>entry(t,'trial-edit:'+t.id,'Continuar',sampleMap.get(t.sample).due));
+    const upcoming = new Date(day+'T00:00:00Z');
+    upcoming.setUTCDate(upcoming.getUTCDate()+7);
+    const until=upcoming.toISOString().slice(0,10);
+    const ruptures = LabConcreteOutput.entries().filter(t=>sampleMap.has(t.sample) && techMatch(t.technician))
+      .flatMap(t=>t.points.filter(p=>p.strength==null && p.scheduled && p.scheduled<=until).map(p=>({
+        ...entry(t,'trial:'+t.id,'Abrir',p.scheduled),title:(t.fields.sheet || t.sample_code)+' · Cubo '+p.cube,
+      }))).sort((a,b)=>a.deadline.localeCompare(b.deadline));
+    const reports = samples.filter(s=>techMatch(s.technician)).flatMap(s=>{
+      const scope = bySample.get(s.id) || [], report=existing.get(s.id);
+      if(!scope.length || !scope.every(t=>t.status==='Aprovado') ||
+          !(plans.get(s.id)||[]).every(p=>scope.some(t=>t.method===p.method))) return [];
+      if(report && !scope.some(t=>(t.reviewed || t.updated)>report.signed)) return [];
+      return [{title:s.code,detail:[s.material,s.project,accounts.get(s.technician)].filter(Boolean).join(' · '),deadline:s.due,
+        action:report?(reviewer()?'report-correct:':'report:')+report.id:'report-draft:'+s.id,
+        label:report?(reviewer()?'Retificar':'Consultar'):'Preparar'}];
+    }).sort((a,b)=>(a.deadline||'9999').localeCompare(b.deadline||'9999'));
+    const sections = {review:['Revisões',reviews],rupture:['Roturas',ruptures],report:['Relatórios',reports],draft:['Rascunhos',drafts]};
+    const list = sections[queueTab][1];
+    return panel('Fila de trabalho','<div class="work-queue">'+
+      '<div class="queue-controls"><div class="queue-tabs" role="group" aria-label="Tipo de tarefa">'+
+      Object.entries(sections).map(([id,[title,items]])=>btn(title+' ('+items.length+')','queue:'+id,null,
+        queueTab===id?'secondary':'ghost','aria-pressed="'+(queueTab===id)+'"')).join('')+'</div>'+
+      renderField(select('queueTechnician','Técnico responsável',[['','Todos os técnicos'],...accounts]),queueTechnician)+'</div>'+
+      (queueTab==='rupture'?'<p class="form-help">Cubos pendentes em atraso ou previstos até '+E(O.date(until))+'.</p>':'')+
+      (list.length?'<ul class="queue-list">'+list.slice(0,queueLimit).map(r=>'<li><div><strong>'+E(r.title)+'</strong><small>'+E(r.detail)+
+        '</small></div>'+(r.deadline?flag(O.date(r.deadline),r.deadline<day?'danger':r.deadline===day?'warning':'muted'):'')+
+        btn(r.label,r.action,'arrow','ghost queue-action')+'</li>').join('')+'</ul>':empty('check','Sem tarefas nesta lista'))+
+      (list.length>queueLimit?btn('Mostrar mais','queue-more','plus','ghost'):'')+'</div>');
+  }
+  function backupStatus() {
+    const status = S.lastVerifiedBackup();
+    if(!status) return {recent:false,copy:'Nenhuma cópia portátil verificada nesta instalação.'};
+    const limit = Date.now()-7*86400000;
+    const recent = Date.parse(status.verified)>=limit && Date.parse(status.created)>=limit;
+    const format = date=>new Date(date).toLocaleString('pt-PT',{timeZone:'Africa/Luanda'});
+    return {recent,copy:'Última verificação · '+format(status.verified)+
+      (status.created?' · Cópia de '+format(status.created):' · Data da cópia indisponível')+
+      (recent?'':' · Exporte uma cópia atualizada')};
+  }
   function dashboard() {
     const start = new Date(today() + 'T00:00:00Z');
     start.setUTCDate(start.getUTCDate() - Number(dashboardPeriod));
     const from = dashboardPeriod ? start.toISOString().slice(0,10) : '';
-    const samples = S.query('SELECT s.*,c.name clientName FROM samples s JOIN clients c ON c.id=s.client WHERE (? IS NULL OR s.project_id=?) AND s.received>=? ORDER BY received DESC,updated DESC',
+    const samples = S.query('SELECT s.*,c.name clientName FROM samples s JOIN clients c ON c.id=s.client WHERE s.archived=0 AND (? IS NULL OR s.project_id=?) AND s.received>=? ORDER BY received DESC,updated DESC',
       [dashboardProject || null,dashboardProject,from]);
     const sampleIds = new Set(samples.map(s=>s.id));
-    const trials = rows('trials').filter(t=>sampleIds.has(t.sample)), completed = trials.filter(t => t.status === 'Aprovado');
+    const trials = rows('current_trials').filter(t=>sampleIds.has(t.sample)), completed = trials.filter(t => t.status === 'Aprovado');
     const pending = trials.length - completed.length;
     const results = completed.flatMap(t => JSON.parse(t.calculation).results).filter(r=>typeof r.value==='number' && (!r.replicate || r.criterion));
     const tested = results.filter(r => r.criterion);
@@ -186,7 +267,7 @@
         '%"></i></div><span>' + E(m.label) + '</span></div>').join('') + '</div>';
     const techs = rows('accounts','name').map(a=>({name:a.name,total:trials.filter(t=>t.technician===a.id).length,
       done:completed.filter(t=>t.technician===a.id).length})).filter(a=>a.total).sort((a,b)=>b.done-a.done || b.total-a.total).slice(0,5);
-    const alerts = rows('equipment').filter(e=>e.status==='Em serviço').flatMap(e=>S.equipmentChecks(e)).filter(c=>c.tone!=='good');
+    const alerts = inUse('equipment').filter(e=>e.status==='Em serviço').flatMap(e=>S.equipmentChecks(e)).filter(c=>c.tone!=='good');
     const openIssues = S.one("SELECT COUNT(*) n FROM issues WHERE status<>'Encerrada'").n;
     const percent = tested.length ? Math.round(100 * compliant / tested.length) : null;
     const qInfo = '<div class="indicator"><div class="dial" style="--percent:' + (percent ?? 0) + '%"><span>' + (percent === null ? '—' : percent + '%') +
@@ -197,12 +278,16 @@
     const work = '<div class="quality-counts"><div>Amostras em atraso <b>' + overdue +
       '</b></div><div>Ensaios à espera de revisão <b>' + trials.filter(t=>t.status==='Em revisão').length +
       '</b></div><div>Controlos de equipamento em alerta <b>' + alerts.length + '</b></div></div>';
+    const backup = admin() ? backupStatus() : null;
     return heading('Visão geral', new Intl.DateTimeFormat('pt-PT', { dateStyle: 'full', timeZone: 'Africa/Luanda' }).format(new Date()),
-      btn('Nova amostra', 'new:samples', 'plus', 'primary')) +
+      '<div class="dashboard-shortcuts">'+btn('Registar amostra', 'new:samples', 'plus', 'primary')+
+      btn('Ler QR','tracking','qr')+btn('Continuar rascunho','queue:draft', 'edit')+'</div>') +
+      (backup && !backup.recent ? '<div class="panel backup-alert"><div>'+ico('alarm')+'<span>'+E(backup.copy)+
+      '</span></div>'+btn('Cópias de segurança','nav:settings','arrow','ghost')+'</div>' : '')+
       '<div class="form-grid dashboard-filters">' +
       renderField(select('dashboardProject','Obra',[['','Todas as obras'],...projectOptions()]),dashboardProject) +
       renderField(select('dashboardPeriod','Receção',[['','Todo o período'],['30','Últimos 30 dias'],['90','Últimos 90 dias'],['365','Últimos 365 dias']]),dashboardPeriod) + '</div>' +
-      '<div class="stats">' + stat('Amostras recebidas', samples.length, 'Total na instalação', 'sample', 'teal') +
+      workQueue(samples,trials,today())+'<div class="stats">' + stat('Amostras recebidas', samples.length, 'Receções ativas', 'sample', 'teal') +
       stat('Ensaios em andamento', pending, 'Rascunho e revisão', 'clock', 'blue') +
       stat('Ensaios concluídos', completed.length, 'Aprovados tecnicamente', 'check', 'green') +
       stat('Relatórios emitidos', S.query('SELECT sample FROM reports').filter(r=>sampleIds.has(r.sample)).length,'Documentos assinados', 'file', 'violet') + '</div>' +
@@ -219,38 +304,38 @@
   function samplesPage() {
     if (state.selected) return sampleDetail(state.selected);
     const list = S.query('SELECT s.*,c.name clientName FROM samples s JOIN clients c ON c.id=s.client ORDER BY received DESC,updated DESC')
-      .filter(s => match(s.code, s.clientName, s.material, s.project, s.origin, s.description));
+      .filter(s => archiveMatch(s) && match(s.code, s.clientName, s.material, s.project, s.origin, s.description));
     return heading('Amostras', 'Receção, identificação e histórico de ensaios.',
-      btn('Resumo ABGE em PDF','abge-register','file','ghost') + btn('Nova amostra','new:samples','plus','primary')) + filterBar('Filtrar por código, cliente, obra…') +
-      panel('Registo de amostras', table(['Código','Material','Cliente','Receção','Estado',''], sampleRows(list),
+      archiveFilter()+btn('Resumo ABGE em PDF','abge-register','file','ghost') + btn('Nova amostra','new:samples','plus','primary')) + filterBar('Filtrar por código, cliente, obra…') +
+      panel(state.archive?'Amostras arquivadas':'Registo de amostras', table(['Código','Material','Cliente','Receção','Estado','Ações'], sampleRows(list,true),
         empty('sample','Sem amostras','Registe uma amostra ou ajuste o filtro.')));
   }
   function sampleDetail(id) {
     const s = record('samples', id);
     const client = record('clients', s.client);
-    const trials = S.query('SELECT * FROM trials WHERE sample=? ORDER BY performed DESC,updated DESC', [id]);
+    const trials = S.query('SELECT t.*,NOT EXISTS (SELECT 1 FROM current_trials v WHERE v.id=t.id) superseded FROM trials t WHERE t.sample=? ORDER BY t.performed DESC,t.updated DESC', [id]);
     const reports = S.query('SELECT * FROM reports WHERE sample=? ORDER BY signed DESC', [id]);
     const pending = S.query('SELECT method FROM sample_plan WHERE sample=?',[id]).filter(p=>!trials.some(t=>t.method===p.method));
     return btn('Amostras','nav:samples',null,'ghost small back') + heading(s.code, s.description || s.material,
-      btn('Etiqueta QR','label:' + id,'qr') + btn('Editar','edit:samples:' + id,'edit') +
+      btn('Etiqueta QR','label:' + id,'qr') + manageButton('samples',id) + (!s.archived?btn('Editar','edit:samples:' + id,'edit'):'') +
       (isAbge(s) ? btn('Dados S. · ABGE','abge:' + id,'sample','primary') : '') +
-      btn('Adicionar ensaio','trial-new:' + id,'plus',isAbge(s) ? 'secondary' : 'primary')) +
+      (!s.archived?btn('Adicionar ensaio','trial-new:' + id,'plus',isAbge(s) ? 'secondary' : 'primary'):'')) +
       '<div class="detail-grid">' + panel('Rastreabilidade','<div class="pairs">' +
         [['Cliente',client?.name],['Material',s.material],['Origem',s.origin],['Projeto',s.project],['Receção',O.date(s.received)],['Prazo',s.due && O.date(s.due)],
-          ['Colheita',O.date(s.collected)],['Responsável',record('accounts',s.technician)?.name],['Estado',sampleState(s.id)],['Observações',s.notes]]
+          ['Colheita',O.date(s.collected)],['Responsável',record('accounts',s.technician)?.name],['Estado',s.archived?'Arquivada':sampleState(s.id)],['Observações',s.notes]]
           .map(x => labelValue(...x)).join('') + '</div>') +
       panel('Etiqueta da amostra','<div class="label-preview">' + O.qr('ESTRATO:A:' + s.code) + '<strong>' + E(s.code) +
         '</strong><small>' + E(s.material) + '</small></div>') + '</div>' +
-      panel('Ensaios da amostra', trialTable(trials), btn('Relatório da amostra','report-draft:' + id,'file','ghost small')) +
-      (pending.length ? panel('Por iniciar', '<div class="settings-box">' + pending.map(p=>'<div class="actions">' +
+      panel('Ensaios da amostra', trialTable(trials), s.archived?'':btn('Relatório da amostra','report-draft:' + id,'file','ghost small')) +
+      (!s.archived && pending.length ? panel('Por iniciar', '<div class="settings-box">' + pending.map(p=>'<div class="actions">' +
         '<span>' + E(C.definitions[p.method]?.name || p.method) + '</span>' + btn('Abrir ficha','method-trial:' + p.method,'flask','ghost small') + '</div>').join('') + '</div>',
         btn('Criar rascunhos do plano','plan-start:' + id,'plus','ghost small')) : '') +
       panel('Histórico de emissão', reportTable(reports));
   }
   function trialTable(list) {
-    return table(['Ensaio','Amostra','Técnico','Execução','Estado',''], list.map(t => cells([
-      '<strong>' + E(C.definitions[t.method]?.name || t.method) + '</strong>', E(record('samples',t.sample)?.code),
-      E(record('accounts',t.technician)?.name), O.date(t.performed), flag(t.status), openButton('trial',t.id),
+    return table(['Ensaio','Amostra','Técnico','Execução','Estado','Ações'], list.map(t => cells([
+      recordLink('trial',t.id,C.definitions[t.method]?.name||t.method), E(record('samples',t.sample)?.code),
+      E(record('accounts',t.technician)?.name), O.date(t.performed), flag(t.superseded?'Substituído':t.status), manageButton('trials',t.id),
     ])), empty('flask','Sem ensaios nesta lista'));
   }
   function trialsPage() {
@@ -261,25 +346,25 @@
         btn('Rebentamentos','concrete-export:rupture','file'),btn('Conformidade','concrete-export:conformity','file'),
         btn('Resumo QASS','concrete-export:qass','file'),btn('Nova betonagem','method-trial:'+LabConcrete.method,'plus','primary'),
       ].join(''))+contents+filterBar('Filtrar por betonagem, classe, obra ou amostra…')+
-        panel('Betonagens',table(['Betonagem','Amostra / obra','Classe e estrutura','Colheita','Roturas','Próxima data','Estado',''],list.map(e=>{
+        panel('Betonagens',table(['Betonagem','Amostra / obra','Classe e estrutura','Colheita','Roturas','Próxima data','Estado','Ações'],list.map(e=>{
           const tested=e.points.filter(p=>p.strength!=null).length;
           const next=e.points.filter(p=>p.strength==null && p.scheduled).map(p=>p.scheduled).sort()[0];
-          return cells([E(e.fields.sheet),E([e.sample_code,e.project].filter(Boolean).join(' · ')),
+          return cells([recordLink('trial',e.id,e.fields.sheet||'Rascunho'),E([e.sample_code,e.project].filter(Boolean).join(' · ')),
             E([e.fields.class,e.fields.structure].filter(Boolean).join(' · ')),O.date(e.fields.collected),
             E(tested+' / '+e.points.length),next?flag(O.date(next),next<today()?'danger':'warning'):'—',
-            flag(e.status),openButton('trial',e.id)]);
+            flag(e.status),manageButton('trials',e.id)]);
         }),empty('flask','Sem betonagens registadas')));
     }
     if(state.tab==='gama') {
-      const list=S.query('SELECT * FROM trials WHERE method=? ORDER BY performed DESC,updated DESC',[O.gamaMethod])
+      const list=S.query('SELECT t.* FROM current_trials t JOIN samples s ON s.id=t.sample WHERE s.archived=0 AND t.method=? ORDER BY t.performed DESC,t.updated DESC',[O.gamaMethod])
         .filter(t=>{const f=JSON.parse(t.readings).fields;return match(f.sheet,f.location,f.layer,record('samples',t.sample)?.code,t.status);});
       return heading('Controlo de compactação','Folhas de campo Mod.002, pontos e resumo mensal.',
         btn('Resumo mensal','gama-month','file')+btn('Nova ficha','method-trial:'+O.gamaMethod,'plus','primary'))+contents+
         filterBar('Filtrar por folha, amostra ou local…')+
-        panel('Folhas de campo',table(['Folha','Amostra','Local e camada','Data','Pontos','Estado',''],list.map(t=>{
+        panel('Folhas de campo',table(['Folha','Amostra','Local e camada','Data','Pontos','Estado','Ações'],list.map(t=>{
           const {fields,groups}=JSON.parse(t.readings);
-          return cells([E(fields.sheet),E(record('samples',t.sample)?.code),E([fields.location,fields.layer].filter(Boolean).join(' · ')),
-            O.date(t.performed),groups.points?.length || 0,flag(t.status),openButton('trial',t.id)]);
+          return cells([recordLink('trial',t.id,fields.sheet||'Rascunho'),E(record('samples',t.sample)?.code),E([fields.location,fields.layer].filter(Boolean).join(' · ')),
+            O.date(t.performed),groups.points?.length || 0,flag(t.status),manageButton('trials',t.id)]);
         }),empty('flask','Sem fichas de gamadensímetro')));
     }
     if (state.tab === 'lab5') {
@@ -308,7 +393,8 @@
       return heading('Ensaios', 'Métodos, procedimentos e cálculo de resultados.', btn('Novo ensaio','trial-new','plus','primary')) + contents +
         filterBar('Pesquisar métodos e referências…') + '<div class="method-grid">' + (cards || empty('search','Sem métodos para este filtro')) + '</div>';
     }
-    const list = rows('trials').filter(t => match(C.definitions[t.method]?.name,t.status,record('samples',t.sample)?.code,record('accounts',t.technician)?.name));
+    const list = S.query('SELECT t.*,s.code sample_code FROM current_trials t JOIN samples s ON s.id=t.sample WHERE s.archived=0 ORDER BY t.updated DESC')
+      .filter(t => match(C.definitions[t.method]?.name,t.status,t.sample_code,record('accounts',t.technician)?.name));
     return heading('Ensaios', 'Dados brutos, resultados automáticos e revisão técnica.', btn('Novo ensaio','trial-new','plus','primary')) +
       contents + filterBar('Filtrar por ensaio, amostra, técnico ou estado…') + panel('Registo de ensaios', trialTable(list));
   }
@@ -319,26 +405,26 @@
       filterBar('Filtrar por documento ou amostra…') + panel('Documentos assinados', reportTable(list));
   }
   function reportTable(list) {
-    return table(['Documento','Tipo','Amostra','Emissão','Responsável',''], list.map(r => cells([
-      '<strong>' + E(r.code) + '</strong>', E(r.kind), E(record('samples',r.sample)?.code), O.date(r.signed),
-      E(JSON.parse(r.snapshot).signer), openButton('report',r.id),
+    return table(['Documento','Tipo','Amostra','Emissão','Responsável','Ações'], list.map(r => cells([
+      recordLink('report',r.id,r.code), E(r.kind), E(record('samples',r.sample)?.code), O.date(r.signed),
+      E(JSON.parse(r.snapshot).signer), manageButton('reports',r.id),
     ])), empty('file','Sem documentos emitidos','As emissões assinadas aparecem aqui.'));
   }
   function clientsPage() {
     const sections = tabs('clients',[['clients','Clientes'],['projects','Obras']]);
     if (state.tab === 'projects') {
-      const list = rows('projects','name').filter(p=>match(p.code,p.name,p.contract,record('clients',p.client)?.name));
-      return heading('Obras','Contratos, limites e planos de ensaio.',reviewer() ? btn('Nova obra','new:projects','plus','primary') : '') +
-        sections + filterBar('Filtrar por obra, contrato ou cliente…') + panel('Obras',table(['Código','Obra','Cliente','Contrato',''],list.map(p=>cells([
-          E(p.code),E(p.name),E(record('clients',p.client)?.name),E(p.contract || '—'),openButton('project',p.id),
+      const list = rows('projects','name').filter(p=>archiveMatch(p)&&match(p.code,p.name,p.contract,record('clients',p.client)?.name));
+      return heading('Obras','Contratos, limites e planos de ensaio.',archiveFilter()+(reviewer() ? btn('Nova obra','new:projects','plus','primary') : '')) +
+        sections + filterBar('Filtrar por obra, contrato ou cliente…') + panel(state.archive?'Obras arquivadas':'Obras',table(['Código','Obra','Cliente','Contrato','Ações'],list.map(p=>cells([
+          recordLink('project',p.id,p.code),E(p.name),E(record('clients',p.client)?.name),E(p.contract || '—'),manageButton('projects',p.id),
         ])),empty('file','Sem obras')));
     }
-    const list = rows('clients','name').filter(c => match(c.name,c.kind,c.tax,c.contact,c.email,c.phone,c.address));
-    return heading('Clientes', 'Empresas, particulares e histórico de amostras.', btn('Novo cliente','new:clients','plus','primary')) +
+    const list = rows('clients','name').filter(c => archiveMatch(c)&&match(c.name,c.kind,c.tax,c.contact,c.email,c.phone,c.address));
+    return heading('Clientes', 'Empresas, particulares e histórico de amostras.', archiveFilter()+btn('Novo cliente','new:clients','plus','primary')) +
       sections + filterBar('Filtrar por nome, contacto ou NIF…') +
-      panel('Carteira de clientes', table(['Nome','Tipo','Contacto','NIF','Amostras',''], list.map(c => cells([
-        '<strong>' + E(c.name) + '</strong>', E(c.kind), E(c.contact || c.email || c.phone || '—'), E(c.tax || '—'),
-        S.one('SELECT COUNT(*) n FROM samples WHERE client=?',[c.id]).n, openButton('client',c.id),
+      panel(state.archive?'Clientes arquivados':'Carteira de clientes', table(['Nome','Tipo','Contacto','NIF','Amostras','Ações'], list.map(c => cells([
+        recordLink('client',c.id,c.name), E(c.kind), E(c.contact || c.email || c.phone || '—'), E(c.tax || '—'),
+        S.one('SELECT COUNT(*) n FROM samples WHERE client=?',[c.id]).n, manageButton('clients',c.id),
       ])),empty('users','Sem clientes nesta lista')));
   }
   function equipmentPage() {
@@ -351,23 +437,23 @@
           reviewer() ? btn('Editar','edit:locations:' + l.id,'edit','ghost small') : '',
         ])),empty('tool','Sem locais registados')));
     }
-    const list = rows('equipment').filter(e => match(e.code,e.name,e.model,e.serial,e.status,locationName(e.location)));
     const alerts = state.tab === 'alerts';
+    const list = rows('equipment').filter(e => (alerts?!e.archived:archiveMatch(e)) && match(e.code,e.name,e.model,e.serial,e.status,locationName(e.location)));
     const inventory = list.map(e=>[e,S.equipmentChecks(e)]).filter(([e,checks])=>!alerts ||
       (e.status === 'Em serviço' && checks.some(check=>check.tone!=='good')));
     return heading('Equipamentos','Inventário, calibrações, verificações e certificados.',
-      reviewer() ? btn('Novo equipamento','new:equipment','plus','primary') : '') + sections +
-      filterBar('Filtrar por local, código, nome ou série…') + panel(alerts ? 'Controlos a acompanhar' : 'Inventário',
-      table(['Código','Equipamento','Local','Estado','Validades',''],inventory.map(([e,checks])=>cells([
-        '<strong>' + E(e.code) + '</strong>', '<strong>' + E(e.name) + '</strong><small class="cell-sub">' + E(e.serial || e.model || '') + '</small>',
-        E(locationName(e.location)),flag(e.status,e.status === 'Em serviço' ? 'good' : 'warning'),
+      (alerts?'':archiveFilter())+(reviewer() ? btn('Novo equipamento','new:equipment','plus','primary') : '')) + sections +
+      filterBar('Filtrar por local, código, nome ou série…') + panel(alerts ? 'Controlos a acompanhar' : state.archive?'Equipamentos arquivados':'Inventário',
+      table(['Código','Equipamento','Local','Estado','Validades','Ações'],inventory.map(([e,checks])=>cells([
+        recordLink('equipment',e.id,e.code), '<strong>' + E(e.name) + '</strong><small class="cell-sub">' + E(e.serial || e.model || '') + '</small>',
+        E(locationName(e.location)),e.archived?flag('Arquivado'):flag(e.status,e.status === 'Em serviço' ? 'good' : 'warning'),
         checks.map(c=>'<small class="cell-sub">' + E(c.kind) + ' · ' + E(c.event?.due ? O.date(c.event.due) : '—') + '</small>' + flag(c.status,c.tone)).join(''),
-        openButton('equipment',e.id),
+        manageButton('equipment',e.id),
       ])),empty('tool',alerts ? 'Sem alertas nesta lista' : 'Sem equipamentos nesta lista')));
   }
   function trendSection() {
-    const measurements = S.query(`SELECT t.method,t.performed,t.protocol,t.calculation,s.code FROM trials t JOIN samples s ON s.id=t.sample
-      WHERE t.status='Aprovado' ORDER BY t.performed,t.id`).flatMap(t => {
+    const measurements = S.query(`SELECT t.method,t.performed,t.protocol,t.calculation,s.code FROM current_trials t JOIN samples s ON s.id=t.sample
+      WHERE s.archived=0 AND t.status='Aprovado' ORDER BY t.performed,t.id`).flatMap(t => {
         const p = JSON.parse(t.protocol);
         return JSON.parse(t.calculation).results.filter(r => typeof r.value === 'number' && !r.replicate).map(r => ({
           key:JSON.stringify([t.method,r.id,p.version,p.engine,r.unit]), method:C.definitions[t.method].name, revision:p.version,
@@ -418,6 +504,38 @@
       body = panel('Documentos controlados', table(['Código','Documento','Tipo','Revisão',''], list.map(r => cells([
         '<strong>' + E(r.code) + '</strong>', E(r.name), E(r.kind), E(r.revision), openButton('document',r.id),
       ])),empty('file','Sem documentos registados')));
+    } else if (is === 'validation') {
+      const established=new Map(S.query('SELECT id,updated FROM methods').map(row=>[row.id,row.updated]));
+      const checks=new Map();
+      const seen=new Set();
+      for(const check of S.query(`SELECT v.method,v.engine,v.trial,v.metric,v.passed,t.protocol FROM method_checks v
+        JOIN current_trials t ON t.id=v.trial WHERE t.status='Aprovado' ORDER BY v.checked DESC,v.id DESC`)) {
+        if(check.engine!==C.definitions[check.method]?.version || JSON.parse(check.protocol).approval!==established.get(check.method)) continue;
+        const key=JSON.stringify([check.trial,check.metric]);
+        if(seen.has(key)) continue;
+        seen.add(key);
+        const total=checks.get(check.method)||{pass:0,fail:0};
+        total[check.passed?'pass':'fail']++;
+        checks.set(check.method,total);
+      }
+      const priority=d=>d.abge || d.id===O.gamaMethod || d.id===LabConcrete.method;
+      const list=defs.filter(d=>match(d.name,d.id,d.reference,d.source))
+        .sort((a,b)=>Number(Boolean(priority(b)))-Number(Boolean(priority(a))));
+      body=panel('Homologação dos ensaios','<p class="settings-box form-help">Compare cada ensaio aprovado com um resultado independente na mesma unidade. Os totais mostram a última comparação por ensaio e métrica na versão em vigor.</p>'+
+        table(['Método','Aprovação local','Dentro da tolerância','Fora da tolerância','Ações'],list.map(d=>{
+          const approved=S.methodApproval(d.id), verification=approved && checks.get(d.id);
+          return cells([recordLink('method',d.id,d.name)+'<small class="cell-sub">'+E(d.reference)+'</small>',
+            flag(approved?'Versão '+approved.version:'Pendente',approved?'good':'warning'),E(verification?.pass??0),
+            verification?.fail?flag(String(verification.fail),'danger'):'0',btn('Consultar','method:'+d.id,'arrow','ghost small record-button')]);
+        }),empty('quality','Sem métodos para este filtro')));
+    } else if (is === 'pdf-models') {
+      const list=Object.entries(LabPdfForms.models).filter(([id,name])=>match(id,name));
+      body=panel('Conferência dos impressos A4',table(['Impresso','Revisão','Estado','Ações'],list.map(([id,name])=>{
+        const approval=S.pdfApproval(id);
+        return cells([recordLink('pdf-model',id,name),E(LabPdfForms.revision),
+          flag(approval?.accepted?'Aprovado':'Conferência pendente',approval?.accepted?'good':'warning'),
+          btn('Ver conferência','pdf-model:'+id,'file','ghost small record-button')]);
+      }),empty('file','Sem modelos para este filtro')));
     } else if (is === 'audit') {
       const list = S.query('SELECT a.*,u.name FROM audit a LEFT JOIN accounts u ON u.id=a.actor ORDER BY seq DESC LIMIT 250')
         .filter(r => match(r.entity,r.action,r.name,r.date));
@@ -433,25 +551,27 @@
       ])),empty('quality','Sem ocorrências registadas')));
     }
     return heading('Qualidade','Ocorrências, documentação controlada e rastreabilidade ISO/IEC 17025.',actions) +
-      tabs('quality',[['issues','Ocorrências'],['criteria','Limites'],['trends','Tendências'],['docs','Documentos'],['audit','Auditoria']]) +
+      tabs('quality',[['issues','Ocorrências'],['criteria','Limites'],['trends','Tendências'],['docs','Documentos'],['validation','Homologação'],['pdf-models','Modelos PDF'],['audit','Auditoria']]) +
       (is === 'trends' ? '' : filterBar('Filtrar registos…')) + body;
   }
   function auditLabel(t) {
     return ({ accounts:'Contas',clients:'Clientes',samples:'Amostras',equipment:'Equipamentos',equipment_events:'Calibração / manutenção',
-      documents:'Documentos',methods:'Métodos',specifications:'Limites de ensaio',trials:'Ensaios',reports:'Relatórios',issues:'Qualidade',backup:'Cópias',meta:'Configuração' })[t] || t;
+      documents:'Documentos',methods:'Métodos',method_checks:'Comparações de referência','pdf-models':'Modelos PDF',
+      specifications:'Limites de ensaio',trials:'Ensaios',reports:'Relatórios',issues:'Qualidade',backup:'Cópias',meta:'Configuração' })[t] || t;
   }
   function settingsPage() {
     const lab = S.settings();
     const accounts = rows('accounts','name').map(S.publicAccount);
-    const lastBackup = S.lastPortableBackup();
+    const lastBackup = backupStatus();
     return heading('Configurações','Identidade do laboratório, contas e cópias de segurança.') +
       '<div class="detail-grid">' + panel('Identidade do laboratório','<div class="pairs">' + labelValue('Laboratório',lab.name) +
       labelValue('Endereço',lab.address) + labelValue('Contacto',lab.contact) + labelValue('Logotipo',lab.logo ? 'Configurado' : 'Identidade Estrato') + '</div>',
       admin() ? btn('Editar','lab-edit','edit','ghost small') : '') +
       panel('Cópias de segurança','<div class="settings-box"><p>Cópia local diária na primeira gravação, cifrada para este dispositivo.</p>' +
-        '<p>' + E(lastBackup ? 'Última cópia portátil · ' + O.date(lastBackup) : 'Nenhuma cópia portátil exportada nesta instalação.') + '</p>' +
-        '<p>Guarde uma cópia portátil verificada fora deste equipamento.</p><div class="actions">' +
-        (admin() ? btn('Exportar cópia','backup','download') + btn('Restaurar','restore','clock','ghost') : '') + '</div></div>') + '</div>' +
+        '<p>' + E(lastBackup.copy) + '</p>' +
+        '<p>Guarde a cópia portátil fora deste equipamento. Verificar uma cópia mantém a base atual aberta.</p><div class="actions">' +
+        (admin() ? btn('Exportar cópia','backup','download') + btn('Verificar ficheiro','backup-check','quality')+
+          btn('Restaurar','restore','clock','ghost') : '') + '</div></div>') + '</div>' +
       (admin() ? panel('Contas e perfis',table(['Nome','Utilizador','Cargo','Perfil','Estado',''],accounts.map(x => cells([
         '<strong>' + E(x.name) + '</strong>', E(x.login), E(x.title || '—'), E(x.role), flag(x.active ? 'Ativo' : 'Inativo', x.active ? 'good' : 'muted'),
         btn('Editar','account:' + x.id,'edit','ghost small'),
@@ -506,7 +626,8 @@
     modalAction = null;
     afterClose = cleanup;
     dialog.className = mode;
-    dialog.innerHTML = '<div class="dialog-head"><h2>' + E(title) + '</h2><button type="button" class="icon-btn" data-action="close" aria-label="Fechar">' +
+    dialog.setAttribute('aria-labelledby','dialog-title');
+    dialog.innerHTML = '<div class="dialog-head"><h2 id="dialog-title">' + E(title) + '</h2><button type="button" class="icon-btn" data-action="close" aria-label="Fechar">' +
       ico('close') + '</button></div><div class="dialog-body">' + content + '</div>';
     if (!dialog.open) dialog.showModal();
     dialog.querySelector('.dialog-body').scrollTop = 0;
@@ -514,7 +635,7 @@
   function modalForm(title, list, data, work, opts = {}) {
     show(title,'<form id="modal-form" class="form-grid">' + (opts.pre || '') + fields(list,data) + (opts.after || '') +
       '<div class="form-error wide" role="alert"></div><div class="dialog-actions wide">' + btn('Cancelar','close',null,'ghost') +
-      '<button type="submit" class="btn primary">' + E(opts.submit || 'Guardar') + '</button></div></form>',opts.mode || '');
+      '<button type="submit" class="btn ' + (opts.danger?'destructive':'primary') + '">' + E(opts.submit || 'Guardar') + '</button></div></form>',opts.mode || '');
     modalAction = work;
   }
   const file = (id, label, accept) => ({ id, label, accept, type:'file', wide:true });
@@ -530,6 +651,55 @@
   }
   const tx = (id,label,req) => text(id,label,req,'textarea');
   const dt = (id,label,req) => text(id,label,req,'date');
+  function identity(table,row) {
+    if(table==='trials') return [record('samples',row.sample)?.code,C.definitions[row.method]?.name||row.method,O.date(row.performed)].filter(Boolean).join(' · ');
+    return [...new Set([row.code,row.name].filter(Boolean))].join(' · ');
+  }
+  function lifecycleMenu(table,id) {
+    const kind=recordKinds[table], row=kind&&record(table,id);
+    if(!row) throw new Error('O registo já não existe.');
+    const actions=table==='reports'?null:S.recordActions(table,id);
+    const buttons=[btn('Abrir '+kind[0].toLowerCase(),kind[1]+':'+id,'arrow')];
+    if(table==='reports') {
+      if(reviewer() && !record('samples',row.sample)?.archived && !S.one('SELECT id FROM reports WHERE replaces=?',[id])) {
+        buttons.push(btn('Retificar relatório','report-correct:'+id,'edit'));
+      }
+    } else {
+      if(actions.edit) buttons.push(btn(table==='trials'?'Editar leituras':'Editar '+kind[0].toLowerCase(),
+        table==='trials'?'trial-edit:'+id:'edit:'+table+':'+id,'edit'));
+      if(actions.review) buttons.push(btn('Devolver à execução','return-trial:'+id,'arrow'));
+      if(actions.correct && !actions.successor) buttons.push(btn('Iniciar correção','trial-correct:'+id,'edit'));
+      if(actions.successor) buttons.push(btn('Abrir correção','trial:'+actions.successor.id,'arrow'));
+      if(actions.archive) buttons.push(btn('Arquivar','record-archive:'+table+':'+id,'archive'));
+      if(actions.restore) buttons.push(btn('Reativar','record-restore:'+table+':'+id,'archive'));
+      if(actions.remove) buttons.push(btn(table==='trials'?'Eliminar rascunho':'Eliminar '+kind[0].toLowerCase(),
+        'record-remove:'+table+':'+id,'trash','destructive'));
+    }
+    show('Ações · '+kind[0],'<p class="record-identity">'+E(identity(table,row))+'</p>'+
+      (actions?.links.length && table!=='trials' ? '<p class="form-help">Registos associados · '+E(actions.links.map(x=>x.label+' '+x.count).join(' · '))+'</p>':'')+
+      '<div class="record-action-list">'+buttons.join('')+'</div>','record-dialog');
+  }
+  function confirmLifecycle(action,table,id) {
+    const kind=recordKinds[table], row=kind&&record(table,id);
+    if(!row) throw new Error('O registo já não existe.');
+    const allowed=S.recordActions(table,id);
+    if(!allowed[action]) throw new Error('A ação está indisponível para este registo.');
+    const labels={
+      remove:['Eliminar','A eliminação é definitiva. O motivo ficará registado na auditoria.','Registo eliminado.'],
+      archive:['Arquivar','O registo ficará disponível em Ver arquivados e pode ser reativado.','Registo arquivado.'],
+      restore:['Reativar','O registo voltará a aparecer nas listas ativas.','Registo reativado.'],
+    };
+    const [label,description,done]=labels[action];
+    modalForm(label+' '+kind[0].toLowerCase(),[tx('reason','Motivo',true)],{},async v=>{
+      await S.changeRecord(table,id,action,v.reason);
+      if(table==='trials') { clearTimeout(autosaveTimers.get(id)); autosaveTimers.delete(id); }
+      dialog.close();
+      if(table==='samples' && state.selected===id) navigate('samples');
+      else renderPage();
+      message(done);
+    },{pre:'<div class="wide"><p class="record-identity">'+E(identity(table,row))+'</p><p class="form-help">'+E(description)+'</p></div>',
+      submit:label,danger:action==='remove'});
+  }
   const companyImages = [['logo','Logótipo'],['signatureImage','Imagem da assinatura'],['stamp','Carimbo institucional']];
   const companyFields = [
     text('name','Nome da empresa',true),text('nif','NIF'),text('address','Endereço'),text('city','Cidade'),
@@ -594,20 +764,20 @@
   function showAbge(sampleId) {
     const s=record('samples',sampleId), info=S.abgeInfo(sampleId);
     if(!isAbge(s)) throw new Error('Dados S. está disponível para amostras Tout-venant.');
-    const trials=S.query("SELECT * FROM trials WHERE sample=? AND method LIKE 'abge-%' ORDER BY updated DESC",[sampleId]);
+    const trials=S.query("SELECT * FROM current_trials WHERE sample=? AND method LIKE 'abge-%' ORDER BY updated DESC",[sampleId]);
     const tableRows=LabAbge.methods.map(id=>{
       const d=C.definitions[id], trial=trials.find(t=>t.method===id);
       const calculation=trial ? JSON.parse(trial.calculation) : null;
       return cells([E(d.abge.sheet),'<strong>' + E(d.name) + '</strong>',
         trial ? flag(trial.status) : flag('Por iniciar'),calculation?.results.length ?
           E(calculation.results.slice(0,2).map(r=>O.fmt(r.value,r.decimals)+' '+r.unit).join(' · ')) : '—',
-        btn(trial?'Abrir':'Lançar','abge-trial:'+sampleId+':'+id,'arrow','ghost small')]);
+        s.archived?(trial?openButton('trial',trial.id):''):btn(trial?'Abrir':'Lançar','abge-trial:'+sampleId+':'+id,'arrow','ghost small')]);
     });
     show('Dados S. · ' + s.code,'<div class="pairs">' +
       [['Cliente',record('clients',s.client)?.name],['Obra',s.project],['Origem',s.origin],['Material',s.material],
         ['Aplicação',info.application],['Faixa',info.lane],['Dist. ao eixo',info.offset],['Profundidade',info.depth]].map(x=>labelValue(...x)).join('') +
-      '</div><div class="actions modal-section">'+btn('Identificação e classificação','abge-info:'+sampleId,'edit') +
-      btn('Ficha de identificação','abge-ident:'+sampleId,'file') + btn('Resumo e relatório','report-draft:'+sampleId,'file')+'</div>' +
+      '</div><div class="actions modal-section">'+(!s.archived?btn('Identificação e classificação','abge-info:'+sampleId,'edit')+
+      btn('Resumo e relatório','report-draft:'+sampleId,'file'):'') + btn('Ficha de identificação','abge-ident:'+sampleId,'file')+'</div>' +
       table(['Folha','Ensaio','Estado','Resultados',''],tableRows,''),'large');
   }
   function abgeInfoDialog(sample) {
@@ -618,11 +788,12 @@
       S.abgeInfo(sample),async values=>{await S.saveAbgeInfo(sample,values);showAbge(sample);});
   }
   function openAbgeTrial(sample,method) {
-    if(!isAbge(record('samples',sample)) || !C.definitions[method]?.abge) throw new Error('Ficha ABGE indisponível.');
-    const saved=S.one('SELECT * FROM trials WHERE sample=? AND method=? ORDER BY updated DESC LIMIT 1',[sample,method]);
+    const sampleRow=record('samples',sample);
+    if(!isAbge(sampleRow) || sampleRow.archived || !C.definitions[method]?.abge) throw new Error('Ficha ABGE indisponível.');
+    const saved=S.one('SELECT * FROM current_trials WHERE sample=? AND method=? ORDER BY updated DESC LIMIT 1',[sample,method]);
     if(saved && (saved.status!=='Rascunho' || (!reviewer() && saved.technician!==S.actor().id))) { trialDetail(saved.id); return; }
     const source={};
-    for(const row of S.query("SELECT method,readings,calculation FROM trials WHERE sample=? AND method LIKE 'abge-%' ORDER BY updated DESC",[sample])) {
+    for(const row of S.query("SELECT method,readings,calculation FROM current_trials WHERE sample=? AND method LIKE 'abge-%' ORDER BY updated DESC",[sample])) {
       if(!source[row.method]) source[row.method]={...JSON.parse(row.calculation),readings:JSON.parse(row.readings)};
     }
     trialDraft=saved ? {...saved,readings:JSON.parse(saved.readings)} :
@@ -632,18 +803,19 @@
   }
   function editor(tableName,id,context) {
     const existing = id ? record(tableName,id) : {};
+    if(id && (!existing || existing.archived)) throw new Error('Selecione um registo ativo para edição.');
     const f = {
       clients: ['Cliente',[text('name','Nome / firma',true),select('kind','Tipo',['Empresa','Particular'],true),
         text('tax','NIF'),text('contact','Pessoa de contacto'),text('phone','Telefone',false,'tel'),text('email','Email',false,'email'),
         tx('address','Endereço'),tx('notes','Observações')],{kind:'Empresa'}],
       projects: ['Obra',[text('code','Código (automático se vazio)'),text('name','Nome da obra',true),
-        select('client','Cliente',clientOptions(),true),text('contract','Contrato / especificação')],{client:context}],
+        select('client','Cliente',clientOptions(existing.client),true),text('contract','Contrato / especificação')],{client:context}],
       work_plan: ['Ensaio do plano',[select('project_id','Obra',projectOptions(),true),select('material','Material',material,true),
         select('method','Método',methods(),true),text('active','Incluir nas próximas receções',false,'checkbox')],
         {project_id:context,active:true}],
-      samples: ['Amostra',[{...text('code','Código (automático se vazio)'),readonly:Boolean(id)},select('client','Cliente',clientOptions(),true),
+      samples: ['Amostra',[{...text('code','Código (automático se vazio)'),readonly:Boolean(id)},select('client','Cliente',clientOptions(existing.client),true),
         select('material','Material',material,true),select('technician','Responsável',accountOptions(),true),text('origin','Origem / local de colheita'),
-        select('project_id','Obra cadastrada',projectOptions(existing.client || context)),text('project','Designação livre da obra'),
+        select('project_id','Obra cadastrada',projectOptions(existing.client || context,existing.project_id)),text('project','Designação livre da obra'),
         dt('received','Data de receção',true),dt('collected','Data de colheita'),dt('due','Prazo de entrega'),tx('description','Descrição'),tx('notes','Observações')],
         {received:today(),technician:S.actor().id,client:context}],
       locations: ['Local de equipamento',[text('name','Nome do local',true),select('kind','Tipo',['Laboratório','Obra'],true)],{kind:'Laboratório'}],
@@ -659,13 +831,13 @@
       documents: ['Documento controlado',[text('code','Código (automático se vazio)'),text('name','Título',true),
         select('kind','Tipo',['Procedimento','Norma','Certificado','Instrução','Outro'],true),text('revision','Revisão',true),
         tx('notes','Resumo e alterações'),file('file','Ficheiro até 3 MB','.pdf,.png,.jpg,.jpeg,.xlsx,.docx')],{kind:'Procedimento'}],
-      issues: ['Ocorrência',[text('code','Código (automático se vazio)'),text('name','Descrição breve',true),select('sample','Amostra',sampleOptions()),
+      issues: ['Ocorrência',[text('code','Código (automático se vazio)'),text('name','Descrição breve',true),select('sample','Amostra',sampleOptions(existing.sample)),
         select('severity','Severidade',['Baixa','Média','Alta'],true),select('status','Estado',['Aberta','Em tratamento','Encerrada'],true),
         select('owner','Responsável',accountOptions()),dt('due','Prazo'),tx('action','Causa, ação corretiva e evidência')],
         {sample:context,status:'Aberta',severity:'Média',owner:S.actor().id}],
       specifications: ['Critério de conformidade',[select('method','Método',methods(),true),select('metric','Métrica e unidade',[],true),
-        text('metricCustom','Código da malha ou da linha'),select('client','Cliente (opcional)',clientOptions()),
-        select('project_id','Obra (opcional)',projectOptions(existing.client || context?.client)),select('material','Material (opcional)',material),
+        text('metricCustom','Código da malha ou da linha'),select('client','Cliente (opcional)',clientOptions(existing.client)),
+        select('project_id','Obra (opcional)',projectOptions(existing.client || context?.client,existing.project_id)),select('material','Material (opcional)',material),
         text('min','Limite inferior',false,'decimal'),text('max','Limite superior',false,'decimal'),
         select('rule','Regra de decisão',[['simple','Aceitação simples'],['guard','Intervalo protegido por incerteza']],true),
         text('uncertainty','Incerteza expandida (unidade da métrica)',false,'decimal'),
@@ -673,7 +845,7 @@
         text('active','Ativar critério',false,'checkbox')],{method:context,rule:'simple',active:true}],
     }[tableName];
     if (!f) return;
-    if (tableName === 'samples' && !clientOptions().length) {
+    if (tableName === 'samples' && !clientOptions(existing.client).length) {
       show('Registar amostra',empty('users','Associe um cliente à amostra','Crie o primeiro cliente para continuar.',btn('Novo cliente','new:clients','plus','primary')));
       return;
     }
@@ -700,7 +872,7 @@
     if (project && client) {
       const refreshProjects = () => {
         const chosen = project.value;
-        project.replaceChildren(new Option('Selecionar…',''), ...projectOptions(client.value).map(([id,label])=>new Option(label,id)));
+        project.replaceChildren(new Option('Selecionar…',''), ...projectOptions(client.value,existing.project_id).map(([id,label])=>new Option(label,id)));
         if (Array.from(project.options).some(option=>option.value===chosen)) project.value = chosen;
       };
       client.addEventListener('input',refreshProjects);
@@ -733,7 +905,8 @@
     const list = S.query('SELECT * FROM samples WHERE client=? ORDER BY received DESC',[id]);
     show(r.name,'<div class="pairs">' + [['Tipo',r.kind],['NIF',r.tax],['Contacto',r.contact],['Email',r.email],['Telefone',r.phone],
       ['Endereço',r.address],['Observações',r.notes]].map(x=>labelValue(...x)).join('') + '</div><div class="actions modal-section">' +
-      btn('Editar cliente','edit:clients:' + id,'edit') + btn('Nova amostra','new:samples:' + id,'plus','primary') + '</div><h3>Amostras</h3>' +
+      manageButton('clients',id)+(r.archived?flag('Arquivado'):btn('Editar cliente','edit:clients:' + id,'edit') +
+      btn('Nova amostra','new:samples:' + id,'plus','primary')) + '</div><h3>Amostras</h3>' +
       table(['Código','Material','Cliente','Receção','Estado',''],sampleRows(list),empty('sample','Sem amostras associadas')),'large');
   }
   function equipmentDetail(id) {
@@ -741,30 +914,35 @@
     const list = S.query('SELECT * FROM equipment_events WHERE equipment=? ORDER BY date DESC,updated DESC',[id]);
     show(r.code + ' · ' + r.name,'<div class="pairs">' + [['Local',locationName(r.location)],['Marca/modelo',r.model],['Série',r.serial],
       ['Estado',r.status],['Antecedência do aviso',r.alert_days + ' dias'],['Observações',r.notes]]
-      .map(x=>labelValue(...x)).join('') + '</div><div class="actions modal-section">' + (reviewer() ? btn('Editar','edit:equipment:' + id,'edit') +
+      .map(x=>labelValue(...x)).join('') + '</div><div class="actions modal-section">' + manageButton('equipment',id)+(r.archived?flag('Arquivado'):'')+
+      (reviewer() && !r.archived ? btn('Editar','edit:equipment:' + id,'edit') +
       btn('Adicionar evento','new:equipment_events:' + id,'plus','primary') : '') + '</div><div class="pairs">' +
       S.equipmentChecks(r).map(c=>labelValue(c.kind,c.status + (c.event?.due ? ' · ' + O.date(c.event.due) : ''))).join('') + '</div><h3>Histórico</h3>' +
       table(['Tipo','Data','Validade','Certificado','Validação',''],list.map(e=>cells([E(e.kind),O.date(e.date),O.date(e.due),E(e.reference || '—'),
         E([e.decision,e.validator && record('accounts',e.validator)?.name].filter(Boolean).join(' · ') || '—'),
         (e.file ? btn('Ficheiro','attachment:equipment_events:' + e.id,'download','ghost small') : '') +
-        (reviewer() ? btn('Editar','edit:equipment_events:' + e.id,'edit','ghost small') : '')])),empty('tool','Sem calibrações ou manutenções')),'large');
+        (reviewer() && !r.archived ? btn('Editar','edit:equipment_events:' + e.id,'edit','ghost small') : '')])),empty('tool','Sem calibrações ou manutenções')),'large');
   }
   function projectDetail(id) {
     const project = record('projects',id);
     const plan = S.query('SELECT * FROM work_plan WHERE project_id=? ORDER BY material,method',[id]);
     show(project.code + ' · ' + project.name,'<div class="pairs">' + labelValue('Cliente',record('clients',project.client)?.name) +
       labelValue('Contrato',project.contract) + '</div><div class="actions modal-section">' +
-      (reviewer() ? btn('Editar obra','edit:projects:' + id,'edit') + btn('Adicionar ao plano','new:work_plan:' + id,'plus','primary') : '') +
+      manageButton('projects',id)+(project.archived?flag('Arquivada'):'')+
+      (reviewer() && !project.archived ? btn('Editar obra','edit:projects:' + id,'edit') + btn('Adicionar ao plano','new:work_plan:' + id,'plus','primary') : '') +
       '</div><h3>Plano por material</h3>' + table(['Material','Método','Estado',''],plan.map(p=>cells([
         E(p.material),E(C.definitions[p.method]?.name),flag(p.active ? 'Ativo' : 'Inativo'),
-        reviewer() ? btn('Editar','edit:work_plan:' + p.id,'edit','ghost small') : '',
+        reviewer() && !project.archived ? btn('Editar','edit:work_plan:' + p.id,'edit','ghost small') : '',
       ])),empty('flask','Sem ensaios planeados')),'large');
   }
   function methodDetail(id) {
     const d = C.definitions[id], m = S.methodApproval(id);
     const q = d.quality;
-    const checks = S.query(`SELECT v.*,s.code FROM method_checks v JOIN trials t ON t.id=v.trial JOIN samples s ON s.id=t.sample
-      WHERE v.method=? ORDER BY v.checked DESC LIMIT 20`,[id]);
+    const checks = S.query(`SELECT v.*,s.code,t.status,t.protocol,a.name reviewer_name FROM method_checks v
+      JOIN trials t ON t.id=v.trial JOIN samples s ON s.id=t.sample JOIN accounts a ON a.id=v.reviewer
+      WHERE v.method=? ORDER BY v.checked DESC,v.id DESC LIMIT 20`,[id]);
+    const current=v=>v.status==='Aprovado' && v.engine===d.version && S.latestTrial(v.trial)===v.trial && !!m &&
+      JSON.parse(v.protocol).approval===m.updated;
     show(d.name,'<div class="pairs">' + labelValue(q ? 'Procedimento LAB_5' : 'Origem no modelo',q?.code || d.source) +
       labelValue(q ? 'Referência normativa associada' : 'Referência do modelo',d.reference) +
       (q ? labelValue('Revisão do PO',q.revision + ' · ' + O.date(q.published)) + labelValue('Impresso de referência',q.form) +
@@ -772,13 +950,40 @@
       labelValue('Motor de cálculo',d.version) + labelValue('Revisão aprovada',m?.version) + '</div><div class="method-sheet"><h3>Procedimento</h3><p>' +
       E(m?.procedure || d.procedure) + '</p><h3>Cálculo</h3><p>' + E(d.formula) + '</p>' +
       (q?.note ? '<p class="inline-alert">' + E(q.note) + '</p>' : '') +
-      (m ? '<h3>Evidência</h3><p>' + E(m.evidence) + '</p>' : '<p class="inline-alert">Validação pendente nesta instalação.</p>') + '</div><div class="actions">' +
+      (m ? '<h3>Evidência</h3><p>' + E(m.evidence) + '</p>' : '<p class="inline-alert">Validação pendente nesta instalação.</p>') +
+      '<p class="form-help">Para homologar a revisão, registe comparações com leituras reais, incluindo resultados próximos do limite. Indique a fonte e a edição da norma na evidência.</p></div><div class="actions">' +
       (reviewer() ? btn(m ? 'Atualizar aprovação' : 'Aprovar versão','approve-method:' + id,'quality','primary') +
       btn('Adicionar limite','new:specifications:' + id,'plus') : '') +
       (q ? btn('Procedimento de origem','lab5-doc:' + q.id,'file') : '') + btn('Abrir ensaio','method-trial:' + id,'flask') +
-      '</div>' + (checks.length ? '<h3>Comparações com referência</h3>' + table(['Amostra','Métrica','Medido / referência','Fonte','Estado'],
+      '</div><h3>Comparações com referência</h3>' + table(['Amostra','Métrica','Medido / referência','Tolerância','Fonte e revisão','Estado'],
         checks.map(v=>cells([E(v.code),E(v.label),E(O.fmt(v.measured,6) + ' / ' + O.fmt(v.expected,6) + ' ' + v.unit),
-          E(v.reference + ' · motor ' + v.engine),flag(v.passed ? 'Dentro da tolerância' : 'Fora da tolerância',v.passed?'good':'danger')])),'') : ''),'large');
+          E(O.fmt(v.tolerance,6)+' '+v.unit),E(v.reference+' · '+v.reviewer_name+' · '+O.date(v.checked.slice(0,10))+' · motor '+v.engine),
+          flag(v.passed?'Dentro da tolerância':'Fora da tolerância',v.passed?'good':'danger')+
+            (current(v)?'':'<small class="cell-sub">Comparação histórica</small>')])),
+        empty('quality','Sem comparações registadas','Abra um ensaio aprovado para comparar um resultado.')),'large');
+  }
+  function pdfModelDetail(id) {
+    const name=LabPdfForms.models[id];
+    if(!Object.hasOwn(LabPdfForms.models,id)) return;
+    const approval=S.pdfApproval(id);
+    show(name,'<div class="pairs">'+labelValue('Revisão do impresso',LabPdfForms.revision)+
+      labelValue('Conferência',approval?.accepted?'Aprovado':'Pendente')+labelValue('Revisto por',approval?.reviewer)+
+      labelValue('Data',approval?O.date(approval.date.slice(0,10)):'')+'</div>'+
+      (approval?'<p class="record-note">'+E(approval.evidence)+'</p>':'')+
+      '<p class="form-help">Compare o PDF com o anexo, imprima em A4 a 100% e verifique cabeçalho, tabelas, rodapé, assinaturas e paginação.</p>'+
+      (reviewer()?'<div class="actions">'+btn('Registar aprovação','pdf-model-review:'+id,'quality','primary')+
+        (approval?.accepted?btn('Revogar aprovação','pdf-model-review:'+id+':revoke','archive','ghost'):'')+'</div>':''));
+  }
+  function pdfModelReview(id,accepted) {
+    if(!reviewer() || !Object.hasOwn(LabPdfForms.models,id)) return;
+    modalForm(accepted?'Aprovar impresso A4':'Revogar aprovação do impresso',[
+      tx('evidence',accepted?'Identificação da prova e resultado da conferência':'Motivo da revogação',true),
+      ...(accepted?[text('confirmed','Conferi a prova em A4 com o impresso de referência',true,'checkbox')]:[]),
+    ],{},async v=>{
+      if(accepted && !v.confirmed) throw new Error('Confirme a conferência da prova A4.');
+      await S.reviewPdfModel(id,{accepted,evidence:v.evidence});
+      shell();pdfModelDetail(id);message(accepted?'Aprovação registada.':'Aprovação revogada.');
+    },{pre:'<p class="form-help wide">'+E(LabPdfForms.models[id]+' · revisão '+LabPdfForms.revision)+'</p>'});
   }
   function qualityDocument(id) {
     const d = LabQualityDocs[id];
@@ -922,13 +1127,15 @@
   }
   function trialDetail(id) {
     const t = record('trials',id), d = C.definitions[t.method], c = JSON.parse(t.calculation), p = JSON.parse(t.protocol);
-    const edits = t.status === 'Rascunho' && (reviewer() || S.actor().id === t.technician);
-    const review = reviewer() && t.status === 'Em revisão';
+    const access=S.recordActions('trials',id), sample=record('samples',t.sample);
+    const edits=access.edit, review=access.review, superseded=access.successor?.status==='Aprovado';
+    const correction=t.replaces && S.one("SELECT change FROM audit WHERE entity='trials' AND record=? AND action='Correção iniciada' LIMIT 1",[id]);
     const canApprove = review && (!S.settings().separateReview || S.actor().id !== t.technician);
     const bad = c.results.some(r=>r.outside || r.decision === 'Não conforme');
     const cubes=t.method===LabConcrete.method ? LabConcreteOutput.cubeTable({readings:JSON.parse(t.readings),calculation:c}) : null;
-    show(d.name,'<div class="trial-intro"><div><strong>' + E(record('samples',t.sample)?.code) + '</strong><p>' + E(p.reference + ' · ' + O.date(t.performed)) +
-      '</p><small>' + E(p.formula) + '</small></div>' + flag(t.status) + '</div>' +
+    show(d.name,'<div class="trial-intro"><div><strong>' + E(sample?.code) + '</strong><p>' + E(p.reference + ' · ' + O.date(t.performed)) +
+      '</p><small>' + E(p.formula) + '</small></div>' + flag(superseded?'Substituído':t.status) + '</div>' +
+      (correction?'<p class="record-note"><strong>Motivo da correção</strong> · '+E(JSON.parse(correction.change).motivo)+'</p>':'')+
       (c.errors.length ? '<p class="inline-alert">' + E(c.errors.slice(0,5).join(' ')) + '</p>' : '') +
       (c.warnings||[]).map(w=>'<p class="inline-alert">'+E(w)+'</p>').join('') +
       (cubes?.rows.length ? table(cubes.headers,cubes.rows.map(row=>cells(row.map(E)))) : '') +
@@ -937,8 +1144,11 @@
         '</dt><dd>' + E(r.label) + '</dd>').join('') + '</dl></details>' : '') +
       (t.preparation ? '<p class="record-note">' + E(t.preparation) + '</p>' : '') +
       (t.observations ? '<p class="record-note">' + E(t.observations) + '</p>' : '') + '<div class="actions modal-section">' +
-      (edits ? btn('Editar leituras','trial-edit:' + id,'edit','primary') : '') + btn('Ficha A4','report-draft:' + t.sample + ':' + id,'file') +
-      (reviewer() && c.results.some(r=>typeof r.value==='number') ? btn('Comparar com referência','trial-reference:' + id,'quality','ghost') : '') +
+      manageButton('trials',id)+(edits ? btn('Editar leituras','trial-edit:' + id,'edit','primary') : '') +
+      (!superseded && !sample.archived ? btn('Ficha A4','report-draft:' + t.sample + ':' + id,'file') : '') +
+      (t.replaces?btn('Abrir versão anterior','trial:'+t.replaces,'arrow','ghost'):'')+
+      (access.successor?btn('Abrir correção','trial:'+access.successor.id,'arrow','ghost'):'')+
+      (reviewer() && t.status==='Aprovado' && c.results.some(r=>typeof r.value==='number') ? btn('Comparar com referência','trial-reference:' + id,'quality','ghost') : '') +
       (review ? btn('Devolver','return-trial:' + id,'arrow') : '') +
       (canApprove ? btn('Aprovar','approve-trial:' + id,'check','primary') : '') +
       (bad ? btn('Registar não conformidade','new:issues:' + t.sample,'alarm') : '') + '</div>','large');
@@ -959,18 +1169,33 @@
   function showPaper(data,row,replacement) {
     const content = O.report(replacement ? {...data,replacesCode:replacement.code} : data,row);
     const successor = row && S.one('SELECT code FROM reports WHERE replaces=?',[row.id]);
+    const revised=row && data.trials.some(t=>S.latestTrial(t.id)!==t.id);
     const identification = data.kind==='Identificação';
     const ready = !identification && data.trials.length && data.trials.every(t=>t.status === 'Aprovado') && (data.kind==='Ficha' ||
       S.query('SELECT method FROM sample_plan WHERE sample=?',[data.sample.id]).every(p=>data.trials.some(t=>t.method===p.method)));
     const name = (row?.code || data.sample.code + (identification ? '-identificacao' : '-rascunho')) + '.pdf';
+    const model=row ? data.pdfModel : LabPdfForms.describe(data);
+    const modelLabel=model ? model.name+' · rev. '+model.revision : 'Modelo da emissão arquivada';
+    const modelApproved=model && (row ? model.approved : S.pdfApproval(model.id)?.accepted);
     show(identification ? 'Identificação A4' : data.kind === 'Ficha' ? 'Ficha A4' : 'Relatório A4','<div class="report-toolbar">' +
       btn('Guardar PDF','pdf','download') + btn('Imprimir','print','print') + (identification ? '' : btn('Exportar Excel','report-xlsx','download')) +
       (!row && ready && reviewer() ? btn('Assinar e emitir','sign','quality','primary') : '') +
-      (row && !successor && reviewer() ? btn('Retificar','report-correct:' + row.id,'edit','ghost') : '') +
+      (row && !successor && reviewer() && !record('samples',row.sample)?.archived ? btn('Retificar','report-correct:' + row.id,'edit','ghost') : '') +
       (successor ? flag('Retificado por ' + successor.code,'warning') : '') +
+      (!successor && revised ? flag('Resultados revistos · retificação pendente','warning') : '') +
+      '</div><div class="pdf-model-caption"><span>'+E(modelLabel)+'</span>'+
+      (model && model.id!=='generic' ? flag(modelApproved?'Conferência A4 aprovada':'Conferência A4 pendente',modelApproved?'good':'warning') :
+        model?.id==='generic' ? flag('Sem impresso de referência','muted') : '')+
+      (!row && model?.id!=='generic'?btn('Ver conferência','pdf-model:'+model.id,'quality','ghost small'):'')+
       '</div><div class="preview-paper">' + content + '</div>','report-dialog');
     paper = { data,row,name,replacement };
-    document.getElementById('print-root').innerHTML = content;
+    const current=paper, root=document.getElementById('print-root');
+    root.innerHTML = content;
+    const target=dialog.querySelector('.preview-paper');
+    current.preview=(async()=>{
+      const bytes=row ? await S.archivedPdf(row) : await LabPdf.generate(replacement ? {...data,replacesCode:replacement.code}:data,'');
+      return bytes && paper===current && await LabPdfPreview.render(bytes,target,root,()=>paper===current);
+    })().catch(()=>false);
     afterClose = () => { paper = null; document.getElementById('print-root').innerHTML=''; };
   }
   function concreteExport(kind) {
@@ -1116,30 +1341,34 @@
     const f = JSON.parse(data);
     return S.saveFile(f.name,f.mime,S.bytes(f.content));
   }
-  function backupDialog(restore = false) {
-    modalForm(restore ? 'Restaurar cópia portátil' : 'Exportar cópia portátil',
-      [...(restore ? [{...file('archive','Cópia .estrato','.estrato,application/octet-stream'),required:true}] : []),
+  function backupDialog(mode = 'export') {
+    const title={export:'Exportar cópia portátil',verify:'Verificar cópia portátil',restore:'Restaurar cópia portátil'}[mode];
+    const summary=info=>'<div class="pairs wide">'+labelValue('Laboratório',info.laboratory)+labelValue('Amostras',String(info.samples))+
+      labelValue('Boletins verificados',String(info.reports))+labelValue('PDFs verificados',String(info.pdfs))+'</div>';
+    modalForm(title,
+      [...(mode!=='export' ? [{...file('archive','Cópia .estrato','.estrato,application/octet-stream'),required:true}] : []),
         {...text('password','Palavra-passe da cópia',true,'password'),minLength:10}],{},
       async v => {
-        if (restore) {
-          const content = await contents(v.archive,128 * 1024 * 1024);
+        if (mode === 'export') {
+          if (await S.exportBackup(v.password)) {
+            dialog.close();shell();message('Cópia portátil verificada e exportada.');
+          }
+        } else {
+          const content = await contents(v.archive,S.backupLimit);
           if (!content) throw new Error('Selecione uma cópia portátil.');
-          const info = await S.inspectBackup(content,v.password);
+          const info = await S.inspectBackup(content,v.password,mode==='verify');
+          if (mode==='verify') {
+            shell();show('Cópia verificada',summary(info)+
+              '<p class="form-help">Verificados o SQLite, a cadeia de auditoria e as assinaturas dos documentos arquivados.</p>');
+            return;
+          }
           modalForm('Confirmar restauração',[text('confirm','Substituir o arquivo local desta instalação',true,'checkbox')],{},async confirmed=>{
             if (!confirmed.confirm) throw new Error('Confirme a substituição do arquivo local.');
             await S.restore(content,v.password);
             dialog.close();navigate('dashboard');message('Cópia restaurada. Entre com as credenciais do arquivo.');
-          },{pre:'<div class="pairs wide">' + labelValue('Laboratório',info.laboratory) + labelValue('Amostras',info.samples) +
-            labelValue('Boletins',info.reports) + '</div>',submit:'Restaurar'});
-        } else {
-          const output = await S.backup(v.password);
-          await S.inspectBackup(output,v.password);
-          if (await S.saveFile('Estrato-' + today() + '.estrato','application/octet-stream',output)) {
-            await S.acknowledgeBackup();
-            dialog.close();shell();message('Cópia portátil verificada e exportada.');
-          }
+          },{pre:summary(info),submit:'Restaurar'});
         }
-      },{submit:restore ? 'Verificar cópia' : 'Gerar cópia'});
+      },{submit:mode==='export' ? 'Gerar cópia' : 'Verificar cópia'});
   }
   function accountEditor(id) {
     const current = id && S.publicAccount(record('accounts',id));
@@ -1153,7 +1382,7 @@
   async function action(key) {
     const [a,b,c] = key.split(':');
     if (a === 'close') { dialog.close(); return; }
-    if (a === 'restore' && (!S.hasAccounts() || admin())) { backupDialog(true); return; }
+    if (a === 'restore' && (!S.hasAccounts() || admin())) { backupDialog('restore'); return; }
     if (!S.actor()) return;
     switch (a) {
       case 'theme':
@@ -1162,7 +1391,14 @@
         document.documentElement.dataset.theme=theme; shell(); break;
       case 'menu': state.menu=!state.menu; shell(); break;
       case 'nav': if (dialog.open) dialog.close(); navigate(b); break;
+      case 'queue':
+        queueTab=b;queueLimit=5;renderPage();
+        document.querySelector('.queue-tabs [aria-pressed="true"]')?.focus();break;
+      case 'queue-more': queueLimit+=5;renderPage();document.querySelector('[data-action="queue-more"]')?.focus();break;
       case 'tab': navigate(b,'',c); break;
+      case 'archive-filter': state.archive=!state.archive;renderPage();document.querySelector('[data-action="archive-filter"]')?.focus();break;
+      case 'record-menu': lifecycleMenu(b,c); break;
+      case 'record-remove': case 'record-archive': case 'record-restore': confirmLifecycle(a.slice(7),b,c);break;
       case 'sample': if (dialog.open) dialog.close(); navigate('samples',b); break;
       case 'new': editor(b,null,c); break;
       case 'edit': editor(b,c); break;
@@ -1176,6 +1412,8 @@
         await LabPdf.generate(O.abgeRegister(),''));break;
       case 'equipment': equipmentDetail(b); break;
       case 'method': methodDetail(b); break;
+      case 'pdf-model': pdfModelDetail(b);break;
+      case 'pdf-model-review': pdfModelReview(b,c!=='revoke');break;
       case 'method-trial': trialChooser(state.page==='samples' ? state.selected : '',b); break;
       case 'lab5-doc': qualityDocument(b); break;
       case 'lab5-export': {
@@ -1237,7 +1475,19 @@
         break;
       }
       case 'trial-edit': {
+        if(!S.recordActions('trials',b).edit) throw new Error('O ensaio está protegido contra edição.');
         const v=record('trials',b);trialDraft={...v,readings:JSON.parse(v.readings)};trialEditor();break;
+      }
+      case 'trial-correct': {
+        const current=record('trials',b);
+        modalForm('Iniciar correção',[tx('reason','Motivo da correção',true)],{},async values=>{
+          const id=await S.correctTrial(b,values.reason);
+          const draft=record('trials',id);
+          trialDraft={...draft,readings:JSON.parse(draft.readings)};
+          shell();trialEditor();message('Foi criada uma nova versão para revisão.');
+        },{pre:'<div class="wide"><p class="record-identity">'+E(identity('trials',current))+
+          '</p><p class="form-help">A versão anterior permanece no histórico. A nova versão entra em vigor após a aprovação.</p></div>',submit:'Criar rascunho'});
+        break;
       }
       case 'trial-add':
       case 'trial-remove': {
@@ -1263,7 +1513,7 @@
       case 'report-draft': reportDraft(b,c);break;
       case 'report-correct': {
         const r=record('reports',b), data=JSON.parse(r.snapshot);
-        reportDraft(r.sample,r.kind==='Ficha' ? data.trials[0].id : '',r);
+        reportDraft(r.sample,r.kind==='Ficha' ? S.latestTrial(data.trials[0].id) : '',r);
         break;
       }
       case 'report': {
@@ -1285,15 +1535,26 @@
         else await S.host(S.platform==='preview' ? 'print' : 'pdf',{name:current.name});
         break;
       }
-      case 'print': await S.host('print',{name:paper.name,landscape:paper.data?.kind==='Ficha' &&
-        [O.gamaMethod,LabConcrete.method].includes(paper.data.trials[0]?.method)});break;
+      case 'print': {
+        const current=paper;
+        await current.preview;
+        if(paper===current) await S.host('print',{name:current.name,landscape:current.data?.kind==='Ficha' &&
+          [O.gamaMethod,LabConcrete.method].includes(current.data.trials[0]?.method)});
+        break;
+      }
       case 'report-xlsx': await S.saveFile(paper.name.replace(/\.pdf$/i,'.xlsx'),O.excelMime,O.excelReport(paper.data));break;
       case 'activity-xlsx': {
+        const trials=S.query(`SELECT t.*,EXISTS (
+          SELECT 1 FROM trials revised WHERE revised.replaces=t.id AND revised.status='Aprovado'
+        ) superseded FROM trials t ORDER BY updated DESC`);
         const d=O.workbook([{name:'Amostras',rows:[['Código','Cliente','Material','Origem','Receção','Estado'],
-          ...rows('samples').map(r=>[r.code,record('clients',r.client)?.name,r.material,r.origin,r.received,sampleState(r.id)])]},
+          ...rows('samples').map(r=>[r.code,record('clients',r.client)?.name,r.material,r.origin,r.received,r.archived?'Arquivada':sampleState(r.id)])]},
         {name:'Ensaios',rows:[['Amostra','Método','Técnico','Data','Estado','Métrica','Valor','Unidade','Decisão'],
-          ...rows('trials').flatMap(t=>(JSON.parse(t.calculation).results.length ? JSON.parse(t.calculation).results : [{}]).map(r=>
-            [record('samples',t.sample)?.code,C.definitions[t.method]?.name,record('accounts',t.technician)?.name,t.performed,t.status,r.label,r.value,r.unit,r.decision]))]}]);
+          ...trials.flatMap(t=>{
+            const {results}=JSON.parse(t.calculation);
+            return (results.length?results:[{}]).map(r=>[record('samples',t.sample)?.code,C.definitions[t.method]?.name,
+              record('accounts',t.technician)?.name,t.performed,t.superseded?'Substituído':t.status,r.label,r.value,r.unit,r.decision]);
+          })]}]);
         await S.saveFile('Atividade-' + today() + '.xlsx',O.excelMime,d);break;
       }
       case 'account': accountEditor(b);break;
@@ -1309,6 +1570,7 @@
             dialog.close();shell();message('Identidade atualizada.');
           });break;
       case 'backup': backupDialog();break;
+      case 'backup-check': if(admin()) backupDialog('verify');break;
       case 'tracking': tracking();break;
       case 'search': globalSearch();break;
       case 'logout': if(dialog.open)dialog.close();S.logout();navigate('dashboard');break;
@@ -1358,8 +1620,12 @@
   });
   document.addEventListener('change',e=>{
     if(e.target.name==='trend') { trend=e.target.value;renderPage(); }
-    if(e.target.name==='dashboardProject') { dashboardProject=e.target.value;renderPage(); }
-    if(e.target.name==='dashboardPeriod') { dashboardPeriod=e.target.value;renderPage(); }
+    const dashboardFilter=e.target.name;
+    if(dashboardFilter==='dashboardProject') dashboardProject=e.target.value;
+    else if(dashboardFilter==='dashboardPeriod') dashboardPeriod=e.target.value;
+    else if(dashboardFilter==='queueTechnician') queueTechnician=e.target.value;
+    else return;
+    queueLimit=5;renderPage();document.querySelector('select[name="'+dashboardFilter+'"]')?.focus();
   });
   dialog.addEventListener('close',()=>{
     if (dialog.open) return;

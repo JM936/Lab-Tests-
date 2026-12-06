@@ -10,10 +10,10 @@
 
   async function generate(report, digest) {
     const { jsPDF } = globalThis.jspdf;
+    const form=LabPdfForms.key(report), layout=LabPdfFormData[form];
     const isRegister=Boolean(report.register);
-    const isGama=report.kind==='Ficha' && report.trials[0]?.method===LabOutput.gamaMethod;
-    const isConcrete=report.kind==='Ficha' && report.trials[0]?.method===LabConcrete.method;
-    const orientation=isRegister ? report.register.orientation || 'landscape' : isGama||isConcrete ? 'landscape' : 'portrait';
+    const orientation=layout ? (layout.width>layout.height?'landscape':'portrait') :
+      isRegister ? report.register.orientation || 'landscape' : 'portrait';
     const pdf = new jsPDF({format:'a4',orientation,unit:'mm',compress:true,putOnlyUsedFonts:true});
     fontFiles ||= Promise.all([loadFont('LiberationSans-Regular.ttf','normal'),loadFont('LiberationSans-Bold.ttf','bold')]);
     const installed = await fontFiles.catch(error=>{ fontFiles = null; throw error; });
@@ -100,7 +100,7 @@
     function weightedTable({headers,rows,weights=headers.map(()=>1),digits={}}) {
       const total=weights.reduce((a,b)=>a+b,0);
       table(headers,rows.map(row=>row.map((cell,i)=>typeof cell==='number' && digits[i]!=null ? O.fmt(cell,digits[i]) : cell)),
-        weights.map(v=>width*v/total),Boolean(report.register?.orientation)||isConcrete);
+        weights.map(v=>width*v/total),Boolean(report.register?.orientation));
     }
     function drawQr(value,x,y0,side) {
       const qr = qrcode(0,'M');
@@ -156,81 +156,15 @@
         pdf.addImage(value,size.fileType,x+(w-size.width*scale)/2,y0+(h-size.height*scale)/2,size.width*scale,size.height*scale);
       } catch { /* The text identification is still printed if a historical image is unreadable. */ }
     }
-    function gamaBody(trial) {
-      const field=trial.readings.fields, {headers,rows}=O.gamaTable(trial);
-      const widths=[15,18,13,20,20,26,24,17,29,25,25,37];
-      const pointsPerPage=18, gridY=82, rowHeight=3.25;
-      const channels=['density1','density2','water'];
-      const calibration=[
-        ['Marca / modelo',details.gaugeModel,'Série / identificação',details.gaugeReference],
-        ['Registo diário','Densidade 1','Densidade 2','Humidade'],
-        ['Contagens padrão',...channels.map(k=>field[k+'Count'])],
-        ['Desvios (%)',...channels.map(k=>field[k+'Deviation'])],
-      ];
-      const note=[details.observations,details.conclusion,trial.observations,
-        report.replacesCode && ('Retifica '+report.replacesCode+' · '+details.correction)].filter(Boolean).join(' · ');
-      font(7);
-      const noteLines=pdf.splitTextToSize(clean(note || '—'),width-16);
-      const pageCount=Math.max(1,Math.ceil(rows.length/pointsPerPage),Math.ceil(noteLines.length/3));
-      function box(value,x,y,w,h,header=false) {
-        pdf.setLineWidth(0.18);pdf.setDrawColor('#333333');
-        if(header) pdf.setFillColor('#eeeeee');
-        pdf.rect(x,y,w,h,header?'FD':'S');
-        font(header ? 6.7 : 7,header?'bold':'normal');
-        const content=clean(value??'—');
-        const lines=pdf.splitTextToSize(content,w-2);
-        const shown=lines.slice(0,header ? 3 : 1);
-        pdf.text(shown,x+1,y+(h-shown.length*2.5)/2+2.1);
-      }
-      for(let index=0;index<pageCount;index++) {
-        if(index) pdf.addPage();
-        font(8,'bold');
-        const info=[
-          'Folha n.º '+field.sheet+'   ·   '+O.date(trial.performed),
-          'Local: '+field.location+'   ·   '+sample.material,
-          'Camada: '+(field.layer||'—')+'   ·   PK: '+(field.pkFrom||'—')+' a '+(field.pkTo||'—'),
-        ];
-        const lineWidth=150;
-        for(const [i,line] of info.entries()) pdf.text(pdf.splitTextToSize(clean(line),lineWidth).slice(0,2),left,62+(i*7));
-        const calX=right-111, calWidths=[32,26,29,24];
-        for(const [r,entry] of calibration.entries()) {
-          let x=calX;
-          entry.forEach((cell,i)=>{box(cell,x,59+r*5,calWidths[i],5,r===1);x+=calWidths[i];});
-        }
-        let x=left;
-        for(const [i,label] of headers.entries()) { box(label,x,gridY,widths[i],9,true);x+=widths[i]; }
-        const pageRows=rows.slice(index*pointsPerPage,(index+1)*pointsPerPage);
-        for(let i=0;i<pointsPerPage;i++) {
-          let offset=left;
-          for(const [j,w] of widths.entries()) {
-            box(pageRows[i]?.[j]??'',offset,gridY+9+i*rowHeight,w,rowHeight);
-            offset+=w;
-          }
-        }
-        const observationsY=gridY+9+pointsPerPage*rowHeight+3;
-        pdf.rect(left,observationsY,width,12);
-        font(7,'bold');pdf.text('Obs.',left+1,observationsY+4);
-        font(7);pdf.text(noteLines.slice(index*3,(index+1)*3),left+13,observationsY+4);
-        const signaturesY=observationsY+14, column=width/3;
-        const roles=[['Ensaiou',trial.technicianName,trial.performed],
-          ['Verificou',trial.reviewerName,trial.reviewed],['Fiscalização',details.fiscalization,'']];
-        for(const [i,[role,name,date]] of roles.entries()) {
-          const pos=left+i*column;
-          pdf.rect(pos,signaturesY,column,12);font(7,'bold');pdf.text(role,pos+1,signaturesY+3);
-          font(7);pdf.text(pdf.splitTextToSize(clean(name||'—'),column-25).slice(0,1),pos+1,signaturesY+7);
-          pdf.text('Data: '+O.date(date),pos+1,signaturesY+10.5);
-        }
-        if(report.signed) {
-          imageAsset(lab.signatureImage,left+2*column-25,signaturesY+2,23,8);
-          imageAsset(lab.stamp,right-24,signaturesY+2,22,8);
-        }
-      }
+    if(layout) {
+      LabPdfForms.render(pdf,report,digest,form,{imageAsset,drawQr});
+      return new Uint8Array(pdf.output('arraybuffer'));
     }
     const {lab,sample,client,trials,details,identification={}} = report;
     const trial=trials.length===1 ? trials[0] : null;
     const sheetTitle=isRegister ? (report.register.weights ? report.kind : 'Resumo das amostras de solo · Tout-venant ABGE') : report.kind==='Identificação' ? 'Identificação da amostra' : report.kind==='Ficha' ?
       trial?.definition?.name || 'Ficha de ensaio' : 'Resumo da amostra · relatório de ensaios';
-    const formCode=isConcrete ? LabConcrete.form : trial?.protocol.abge ? 'INF.INT-HSEQ.LAB-'+trial.protocol.abge.form+'.0' :
+    const formCode=trial?.protocol.abge ? 'INF.INT-HSEQ.LAB-'+trial.protocol.abge.form+'.0' :
       trial?.protocol.quality?.form ||
       (isRegister ? (report.register.weights ? code : 'INF.INT-HSEQ.LAB-016.0') : report.kind==='Identificação' ? 'INF.INT-HSEQ.LAB-007.0' : code);
     if(isRegister) {
@@ -242,32 +176,6 @@
       } else paragraph(register.orientation ? 'Sem registos para a seleção.' : register.weights ? 'Sem ensaios aprovados no período selecionado.' : 'Sem amostras ABGE registadas.');
       for(const section of register.sections||[]) weightedTable(section);
       if(register.note) paragraph(register.note,8);
-    } else if(isGama){
-      gamaBody(trial);
-    } else if(isConcrete) {
-      const f=trial.readings.fields, slump=trial.calculation.results.find(r=>r.id==='slump');
-      for(const line of [
-        ['Betonagem n.º '+(f.sheet||'—'),f.class,'Estrutura: '+(f.structure||'—'),'Elemento: '+(f.element||'—')],
-        ['Colheita: '+O.date(f.collected),f.time, f.temperature && (f.temperature+' °C'),f.volume && (f.volume+' m³'),
-          slump && ('Abatimento: '+O.fmt(slump.value,1)+' mm')],
-      ]) paragraph(line.filter(Boolean).join('    ·    '),8,'bold');
-      const cubes=LabConcreteOutput.cubeTable(trial);
-      const blank=()=>cubes.headers.map(()=> ' ');
-      weightedTable({...cubes,rows:[...cubes.rows,...Array.from({length:Math.max(0,12-cubes.rows.length)},blank)]});
-      const notes=[trial.observations,details.observations,details.conclusion,
-        report.replacesCode&&('Retifica '+report.replacesCode+' · '+details.correction),
-        ...trial.calculation.errors,...(trial.calculation.warnings||[])].filter(Boolean);
-      if(notes.length) weightedTable({headers:['Observações'],rows:notes.map(note=>[note])});
-      pageIf(23);
-      weightedTable({headers:['Ensaiou','Verificou'],rows:[[
-        [trial.technicianName,O.date(trial.performed)].filter(Boolean).join(' · '),
-        [trial.reviewerName,trial.reviewed&&O.date(trial.reviewed)].filter(Boolean).join(' · '),
-      ]]});
-      if(report.signed && (O.asset(lab.signatureImage)||O.asset(lab.stamp))) {
-        pageIf(12);
-        imageAsset(lab.signatureImage,left+width/2,y,28,9);
-        imageAsset(lab.stamp,right-26,y,26,9);
-      }
     } else {
     if (!digest && report.kind!=='Identificação') paragraph('RASCUNHO · USO INTERNO',8,'bold');
     if (report.replacesCode) paragraph(code + ' · Retifica ' + report.replacesCode,9,'bold',accent);
@@ -369,7 +277,7 @@
       pdf.text(pdf.splitTextToSize(clean(sheetTitle.toUpperCase()),width-45).slice(0,2),left,17);
       imageAsset(lab.logo,right-36,8,34,20);
       font(8,'normal',accent);
-      const academic=isGama ? [trial.protocol.quality?.code,trial.protocol.reference].filter(Boolean).join(' · ') : trial?.protocol.reference || formCode;
+      const academic=trial?.protocol.reference || formCode;
       pdf.text(pdf.splitTextToSize(clean(academic),139).slice(0,2),left,27);
       font(8,'bold',muted);
       pdf.text(pdf.splitTextToSize(clean(lab.name),width).slice(0,1),left,34);
@@ -379,7 +287,7 @@
       font(8);
       if(!isRegister) {
         pdf.text(pdf.splitTextToSize(clean('Obra: '+(sample.project||'—')+'     Cliente: '+client.name),width).slice(0,1),left,48);
-        const issued=report.signed ? '      Emissão: '+O.date(report.signed) : isGama||isConcrete ? '      RASCUNHO · USO INTERNO' : '';
+        const issued=report.signed ? '      Emissão: '+O.date(report.signed) : '';
         pdf.text(clean('Amostra n.º '+sample.code+'     Data de receção: '+O.date(sample.received)+'      Documento: '+code+issued),left,55);
       } else {
         const scope=report.register.scope || (report.register.weights?'Período · '+code:'Mapa de resultados aprovados · '+O.date(sample.received));

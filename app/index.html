@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Estrato LIMS</title>
   <link rel="stylesheet" href="theme.css">
   <script src="vendor/sql-wasm-browser.js" defer></script>
@@ -21,7 +21,10 @@
   <script src="storage.js" defer></script>
   <script src="output.js" defer></script>
   <script src="concrete-output.js" defer></script>
+  <script src="pdf-form-data.js" defer></script>
+  <script src="pdf-forms.js" defer></script>
   <script src="pdf.js" defer></script>
+  <script src="pdf-preview.js" defer></script>
   <script src="interface.js" defer></script>
 </head>
 <body>

@@ -9,12 +9,15 @@ const { once } = require('node:events');
 const repo = path.resolve(__dirname, '..');
 const assets = path.join(repo, '.build', 'web');
 const native = process.argv.includes('--windows');
+const nativeDirectory = process.argv.find(x=>x.startsWith('--windows-dir='))?.slice('--windows-dir='.length);
 const lab5 = process.argv.includes('--lab5');
 const abge = process.argv.includes('--abge');
 const gama = process.argv.includes('--gama');
 const concrete = process.argv.includes('--concrete');
+const records = process.argv.includes('--records');
 const largeVault = process.argv.includes('--large-vault');
 const oldArchive = process.argv.find(x=>x.startsWith('--migrate='))?.slice('--migrate='.length);
+const migrationCount = Number(process.argv.find(x=>x.startsWith('--migration-count='))?.slice('--migration-count='.length) ?? 2);
 const data = fs.mkdtempSync(path.join(repo, '.build', 'smoke-'));
 if (oldArchive) fs.copyFileSync(oldArchive,path.join(data,'laboratorio.vault'));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -127,6 +130,105 @@ async function workflow(page) {
   await waitFor(() => page.eval('LabStore.one("SELECT name FROM clients")?.name'), 'cliente guardado');
   await formClosed('formulário do cliente fechado');
   const client = await page.eval('LabStore.one("SELECT id FROM clients").id');
+  if(records) {
+    const fixture=await page.eval(`(async()=>{
+      const S=LabStore, client=${JSON.stringify(client)}, technician=S.actor().id, performed=S.today();
+      await S.save('methods',{id:'la',reference:'Referência de teste',version:'1',procedure:'Procedimento de teste',evidence:'Verificação'});
+      const project=await S.save('projects',{client,name:'Obra de ensaio'});
+      const sample=await S.save('samples',{client,project_id:project,material:'Agregado',received:performed,technician});
+      const spare=await S.save('samples',{client,material:'Agregado',received:performed,technician});
+      const equipment=await S.save('equipment',{name:'Equipamento de ensaio',status:'Em serviço'});
+      const draft={sample,method:'la',technician,performed,readings:{fields:{grading:'A',initial:'5000',final:'3850'},groups:{}}};
+      const unwanted=await S.trialSave(draft);
+      const trial=await S.trialSave(draft,true);
+      await S.review(trial,true,'Verificado');
+      const original=await S.issueReport(LabOutput.snapshot(sample,trial,{observations:'Original'}));
+      return {project,sample,spare,equipment,trial,unwanted,original:original.id,oldCode:original.code,draft};
+    })()`);
+    const {project,sample,spare,equipment,trial,unwanted,original,oldCode,draft}=fixture;
+    await clickAction('nav:samples');
+    await clickAction('record-menu:samples:'+spare);
+    await clickAction('edit:samples:'+spare);
+    await form('#modal-form',{origin:'Origem corrigida'});
+    await waitFor(()=>page.eval(`LabStore.one("SELECT origin FROM samples WHERE id=?",[${JSON.stringify(spare)}]).origin==="Origem corrigida"`),'edição a partir da lista');
+    await clickAction('nav:samples');
+    await clickAction('record-menu:samples:'+spare);
+    await clickAction('record-remove:samples:'+spare);
+    await form('#modal-form',{reason:'Amostra duplicada'});
+    await formClosed('eliminação confirmada');
+    assert.equal(await page.eval(`!LabStore.one("SELECT id FROM samples WHERE id=?",[${JSON.stringify(spare)}])`),true);
+    await clickAction('record-menu:samples:'+sample);
+    assert.equal(await page.eval('!!document.querySelector("#dialog [data-action^=record-remove]")'),false);
+    await clickAction('record-archive:samples:'+sample);
+    await form('#modal-form',{reason:'Arquivo de demonstração'});
+    await formClosed('amostra arquivada');
+    assert.equal(await page.eval(`!document.querySelector('[data-action="record-menu:samples:${sample}"]')`),true);
+    await clickAction('archive-filter');
+    await clickAction('record-menu:samples:'+sample);
+    await clickAction('record-restore:samples:'+sample);
+    await form('#modal-form',{reason:'Retomar a execução'});
+    await formClosed('amostra reativada');
+    await clickAction('nav:trials');
+    await clickAction('record-menu:trials:'+unwanted);
+    await clickAction('record-remove:trials:'+unwanted);
+    await form('#modal-form',{reason:'Rascunho duplicado'});
+    await formClosed('rascunho eliminado');
+    await clickAction('record-menu:trials:'+trial);
+    await clickAction('trial-correct:'+trial);
+    await form('#modal-form',{reason:'Leitura final transcrita incorretamente'});
+    await wait('#trial-form');
+    const revised=await page.eval(`LabStore.one("SELECT id FROM trials WHERE replaces=?",[${JSON.stringify(trial)}]).id`);
+    await form('#trial-form',{'f.final':'3750'},'[value="submit"]');
+    await clickAction('approve-trial:'+revised);
+    await form('#modal-form',{reason:'Leitura corrigida conferida'});
+    await waitFor(()=>page.eval(`LabStore.one("SELECT status FROM trials WHERE id=?",[${JSON.stringify(revised)}]).status==="Aprovado" &&
+      Boolean(document.querySelector('#dialog [data-action="record-menu:trials:${revised}"]'))`),'correção aprovada e detalhe visível',45000);
+    await clickAction('close');
+    await clickAction('nav:reports');
+    await clickAction('record-menu:reports:'+original);
+    await clickAction('report-correct:'+original);
+    await form('#modal-form',{correction:'Substituição do resultado aprovado'});
+    await clickAction('sign');
+    await waitFor(()=>page.eval('Boolean(LabStore.one("SELECT id FROM reports WHERE replaces IS NOT NULL")) && !document.querySelector("#dialog [data-action=sign]")'),'retificação assinada',45000);
+    const checks=await page.eval(`(async()=>{
+      const S=LabStore, old=await S.verifyReport(${JSON.stringify(oldCode)});
+      const row=S.one('SELECT * FROM reports WHERE replaces=?',[${JSON.stringify(original)}]);
+      const updated=await S.verifyReport(row.code), trial=${JSON.stringify(trial)}, sample=${JSON.stringify(sample)};
+      const before=JSON.parse(old.row.snapshot), after=JSON.parse(updated.row.snapshot);
+      const stops=async fn=>{try{await fn(); return false;}catch{return true;}};
+      const prevented=await Promise.all([
+        stops(()=>S.changeRecord('projects',${JSON.stringify(project)},'remove','Com amostra associada')),
+        stops(()=>S.changeRecord('trials',trial,'remove','Ensaio aprovado')),
+        stops(()=>S.trialSave({...(${JSON.stringify(draft)}),id:${JSON.stringify(unwanted)}})),
+        stops(()=>S.query('DELETE FROM samples')),
+        stops(()=>S.correctTrial(trial,'Segunda correção da mesma versão')),
+      ]);
+      const tech=await S.accountSave({name:'Técnico de teste',login:'tecnico',role:'Técnico',password:'Teste-Tecnico!',active:true});
+      await S.login('tecnico','Teste-Tecnico!');
+      S.actor().role='Admin';
+      prevented.push(await stops(()=>S.changeRecord('equipment',${JSON.stringify(equipment)},'remove','Sem privilégios')));
+      await S.login('ana','Exemplo-Ana-2026!');
+      return {old:old.ok,corrected:updated.ok,before:before.trials[0].calculation.results[0].value,
+        after:after.trials[0].calculation.results[0].value,replaced:!S.one('SELECT id FROM current_trials WHERE id=?',[trial]),
+        ready:S.one('SELECT COUNT(*) n FROM current_trials WHERE sample=?',[sample]).n,
+        audit:(await S.verifyAudit()).ok,prevented,files:Boolean(await S.archivedPdf(old.row))&&Boolean(await S.archivedPdf(updated.row))};
+    })()`);
+    assert.deepEqual(checks,{old:true,corrected:true,before:23,after:25,replaced:true,ready:1,audit:true,prevented:Array(6).fill(true),files:true});
+    if(!native) {
+      await page.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+      await clickAction('close');
+      await clickAction('nav:samples');
+      await clickAction('record-menu:samples:'+sample);
+      const mobile=await page.eval(`(()=>{const grid=document.querySelector('.record-action-list');return {
+        columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+        target:grid.querySelector('button').getBoundingClientRect().height,
+        overflow:document.documentElement.scrollWidth>window.innerWidth};})()`);
+      assert.deepEqual(mobile,{columns:1,target:44,overflow:false});
+    }
+    assert.equal(page.errors.length,0,JSON.stringify(page.errors));
+    console.log('Ações, correção, retificação, permissões e auditoria verificadas.');
+    return;
+  }
   if (concrete) {
     const method='betonagem', collected='2024-07-30', tested='2024-08-27';
     const project=await page.eval(`(async()=>{
@@ -156,6 +258,15 @@ async function workflow(page) {
     const trial=await waitFor(()=>page.eval('LabStore.one("SELECT id FROM trials WHERE status=\'Rascunho\'")?.id'),'betonagem guardada');
     const pending=await page.eval(`LabConcreteOutput.exportData('rupture',{project:${JSON.stringify(project)}}).register.rows`);
     assert.deepEqual(pending.map(row=>[row[0],row[3],row[7]]),[['38','27/08/2024','Em atraso']]);
+    await wait('#main [data-action="trial:'+trial+'"]');
+    await clickAction('nav:dashboard');
+    await clickAction('queue:rupture');
+    assert.match(await page.eval('document.querySelector(".queue-list").textContent'),/Cubo 38/);
+    assert.doesNotMatch(await page.eval('document.querySelector(".queue-list").textContent'),/Cubo 37/);
+    await page.eval(`(() => {const select=document.querySelector('[name="dashboardProject"]');
+      select.value=${JSON.stringify(project)};select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    await clickAction('queue:draft');
+    await wait('.queue-list [data-action="trial-edit:'+trial+'"]');
     await clickAction('trial-edit:'+trial);
     await form('#trial-form',{'g.cubes.1.tested':tested,'g.cubes.1.weight':'7,950','g.cubes.1.load':'910'},'[value="submit"]');
     await clickAction('approve-trial:'+trial);
@@ -165,6 +276,8 @@ async function workflow(page) {
     await clickAction('sign');
     await waitFor(()=>page.eval('Boolean(LabStore.one("SELECT report FROM report_files")) && !document.querySelector("#dialog [data-action=sign]")'),'Mod.004 emitido',45000);
     await clickAction('close');
+    await clickAction('nav:trials');
+    await clickAction('tab:trials:concrete');
     await clickAction('concrete-export:conformity');
     assert.match(await page.eval('document.querySelector("#dialog").innerText'),/28 dias reais/);
     await clickAction('close');
@@ -313,6 +426,12 @@ async function workflow(page) {
     await form('#modal-form',{observations:'Exemplo de ficha ABGE'});
     await clickAction('sign');
     await waitFor(()=>page.eval('Boolean(LabStore.one("SELECT report FROM report_files")) && !document.querySelector("#dialog [data-action=sign]")'),'PDF ABGE emitido',45000);
+    await waitFor(()=>page.eval('Boolean(document.querySelector(".preview-paper .pdf-pages img")?.naturalWidth && document.querySelector("#print-root .pdf-print-pages img"))'),
+      'pré-visualização do PDF e imagem para impressão',45000);
+    if(!native) {
+      const printed=await page.send('Page.printToPDF',{preferCSSPageSize:true,printBackground:true});
+      fs.writeFileSync(path.join(data,'Ficha-ABGE-impressao.pdf'),Buffer.from(printed.data,'base64'));
+    }
     const result=await page.eval(`(async()=>{
       const row=LabStore.one('SELECT * FROM reports');
       const snap=JSON.parse(row.snapshot);
@@ -468,27 +587,47 @@ async function workflow(page) {
   const trial = await page.eval('LabStore.one("SELECT id FROM trials").id');
   assert.equal(await page.eval('LabStore.one("SELECT sample FROM trials").sample'), sample);
   assert.deepEqual(await page.eval('LabStore.one("SELECT equipment,preparation FROM trials")'),{equipment:null,preparation:'Fração grossa separada'});
-  await waitFor(async()=>{
-    const ready = await page.eval(`({
-      action:Boolean(document.querySelector('[data-action="trial-reference:${trial}"]')),
-      error:document.querySelector('#trial-form .form-error')?.textContent
-    })`);
-    if (ready.error) throw new Error(ready.error);
-    return ready.action;
-  },'ensaio submetido e diálogo actualizado',45000);
-  await clickAction('trial-reference:' + trial);
-  await form('#modal-form',{metric:'la',expected:'23',tolerance:'0,1',reference:'Comparação demonstrativa de 23%'});
-  await waitFor(() => page.eval('LabStore.one("SELECT passed FROM method_checks")?.passed===1'),'comparação de referência');
-  await wait('#dialog [data-action="approve-method:' + methodId + '"]');
+  await wait('[data-action="approve-trial:' + trial + '"]');
+  assert.equal(await page.eval(`Boolean(document.querySelector('[data-action="trial-reference:${trial}"]'))`),false);
   await clickAction('close');
+  await clickAction('nav:dashboard');
+  await clickAction('queue:review');
+  assert.equal(await page.eval(`Boolean(document.querySelector('.queue-list [data-action="trial:${trial}"]'))`),true);
   await clickAction('trial:' + trial);
   await wait('[data-action="approve-trial:' + trial + '"]');
   await clickAction('approve-trial:' + trial);
   await form('#modal-form', { reason: 'Conferido com cálculo independente: 23%.' });
   await waitFor(() => page.eval('LabStore.one("SELECT status FROM trials")?.status === "Aprovado"'), 'revisão concluída');
+  await clickAction('trial-reference:' + trial);
+  await form('#modal-form',{metric:'la',expected:'23',tolerance:'0,1',reference:'Comparação demonstrativa de 23%'});
+  await waitFor(() => page.eval('LabStore.one("SELECT passed FROM method_checks")?.passed===1'),'comparação de referência');
+  await wait('#dialog [data-action="approve-method:' + methodId + '"]');
+  await clickAction('close');
+  await clickAction('nav:quality');
+  await clickAction('tab:quality:validation');
+  await wait('[data-action="method:' + methodId + '"]');
+  assert.match(await page.eval(`document.querySelector('[data-action="method:${methodId}"]').closest('tr').textContent`),/Demonstração 1.*1.*0/);
+  await clickAction('tab:quality:pdf-models');
+  assert.equal(await page.eval('document.querySelectorAll("#main .record-link").length'),19);
+  await clickAction('pdf-model:la');
+  await clickAction('pdf-model-review:la');
+  await form('#modal-form',{evidence:'Prova A4 fictícia para este teste.',confirmed:true});
+  await waitFor(()=>page.eval(`LabStore.pdfApproval('la')?.accepted && Boolean(document.querySelector('#dialog [data-action="pdf-model-review:la:revoke"]'))`),'prova A4 registada');
+  await clickAction('pdf-model-review:la:revoke');
+  await form('#modal-form',{evidence:'Retirada da aprovação de teste.'});
+  await waitFor(()=>page.eval(`LabStore.pdfApproval('la')?.accepted===false && Boolean(document.querySelector('#dialog [data-action="pdf-model-review:la"]'))`),'revogação registada');
+  await clickAction('close');
+  await clickAction('nav:dashboard');
+  await clickAction('queue:report');
+  await wait('.queue-list [data-action="report-draft:'+sample+'"]');
+  await clickAction('nav:samples');
+  await clickAction('sample:'+sample);
+  await clickAction('trial:'+trial);
   await wait('[data-action="report-draft:' + sample + ':' + trial + '"]');
   await clickAction('report-draft:' + sample + ':' + trial);
   await form('#modal-form', { observations: 'Emissão ilustrativa com dados sintéticos.', conclusion: 'Desgaste Los Angeles de 23%, com limite demonstrativo de 25%.' });
+  await wait('.pdf-model-caption');
+  assert.match(await page.eval('document.querySelector(".pdf-model-caption").textContent'),/Sem impresso de referência/);
   await clickAction('sign');
   await waitFor(() => page.eval('Boolean(document.querySelector("#print-root .paper-sign")) && LabStore.one("SELECT kind FROM reports")?.kind === "Ficha"'), 'ficha assinada com corpo para impressão');
 
@@ -559,17 +698,30 @@ async function workflow(page) {
   await clickAction('theme');
   assert.equal(await page.eval('document.documentElement.dataset.theme'), 'dark');
   await page.send('Emulation.setDeviceMetricsOverride', { width: 412, height: 882, deviceScaleFactor: 1, mobile: true });
+  if (!native) {
+    await waitFor(()=>page.eval(`document.querySelector('.sidebar').getBoundingClientRect().right<=1`),'navegação móvel recolhida');
+    assert.equal(await page.eval(`document.querySelector('.queue-tabs').scrollWidth <= document.querySelector('.work-queue').clientWidth &&
+      [...document.querySelectorAll('.queue-tabs .btn')].every(x=>x.getBoundingClientRect().height>=44)`),true);
+  }
   const mobile = await page.send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(data, 'dashboard-mobile.png'), Buffer.from(mobile.data, 'base64'));
   await page.send('Emulation.clearDeviceMetricsOverride');
   const backup = await page.eval(`(async () => {
     const archive = await LabStore.backup('Copia-teste-2026!');
-    let wrong = false;
+    const info = await LabStore.inspectBackup(archive,'Copia-teste-2026!',true);
+    const verified = Boolean(LabStore.lastVerifiedBackup()) && Boolean(LabStore.actor());
+    let wrong = false, damaged = false;
     try { await LabStore.restore(archive, 'senha-errada'); } catch { wrong = true; }
+    const envelope = JSON.parse(new TextDecoder().decode(archive));
+    envelope.data = (envelope.data[0]==='A'?'B':'A')+envelope.data.slice(1);
+    try { await LabStore.inspectBackup(new TextEncoder().encode(JSON.stringify(envelope)),'Copia-teste-2026!'); } catch { damaged = true; }
     await LabStore.restore(archive, 'Copia-teste-2026!');
-    return { wrong, loggedOut: LabStore.actor() === null, reports: LabStore.one('SELECT COUNT(*) n FROM reports').n };
+    const row=LabStore.one('SELECT * FROM reports LIMIT 1');
+    return { wrong, damaged, verified, verifiedPdfs:info.pdfs, loggedOut: LabStore.actor() === null,
+      restoredPdf:Boolean(await LabStore.archivedPdf(row)), audit:(await LabStore.verifyAudit()).ok,
+      reports: LabStore.one('SELECT COUNT(*) n FROM reports').n };
   })()`);
-  assert.deepEqual(backup, { wrong: true, loggedOut: true, reports: 3 });
+  assert.deepEqual(backup, { wrong:true,damaged:true,verified:true,verifiedPdfs:3,loggedOut:true,restoredPdf:true,audit:true,reports:3 });
   console.log('Cópia cifrada e restauração passaram.');
   await page.eval('setTimeout(() => location.reload(), 150); true');
   await waitFor(async () => {
@@ -614,7 +766,7 @@ async function workflow(page) {
   const appServer = native ? null : server().listen(0, '127.0.0.1');
   if (appServer) await once(appServer, 'listening');
   const entry = native ? 'https://estrato.local/index.html' : 'http://127.0.0.1:' + appServer.address().port + '/index.html';
-  const exe = native ? path.join(repo, 'dist', 'Windows-x64', 'EstratoLIMS.exe') :
+  const exe = native ? path.resolve(nativeDirectory || path.join(repo, 'dist','Windows-x64'),'EstratoLIMS.exe') :
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
   const options = { windowsHide: true, stdio: 'ignore', env: { ...process.env, ESTRATO_DATA: data,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + debugPort } };
@@ -638,11 +790,13 @@ async function workflow(page) {
         form.requestSubmit();
       })()`);
       await waitFor(()=>page.eval('Boolean(document.querySelector("#main"))'),'abertura do arquivo migrado');
-      assert.equal(await page.eval('LabStore.one("PRAGMA user_version").user_version'),2);
-      assert.equal(await page.eval('LabStore.one("SELECT COUNT(*) n FROM reports").n'),2);
+      assert.equal(await page.eval('LabStore.one("PRAGMA user_version").user_version'),3);
+      assert.equal(await page.eval('LabStore.one("SELECT COUNT(*) n FROM reports").n'),migrationCount);
       assert.equal(await page.eval(`(async()=>{
         const r=LabStore.one('SELECT code FROM reports LIMIT 1');
-        return (await LabStore.verifyReport(r.code)).ok;
+        const verified=await LabStore.verifyReport(r.code);
+        return verified.ok && (await LabStore.verifyAudit()).ok &&
+          LabStore.one('SELECT COUNT(*) n FROM samples WHERE archived<>0').n===0;
       })()`),true);
       console.log('Arquivo anterior migrado com assinaturas e relatórios preservados.');
     } else await workflow(page);

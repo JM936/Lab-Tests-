@@ -80,7 +80,8 @@
   function snapshot(sampleId, trialId, details, draft = false) {
     const sample = get('samples', sampleId);
     if (!sample) throw new Error('Amostra não encontrada.');
-    const trials = S.query('SELECT * FROM trials WHERE sample=? ORDER BY performed,id', [sampleId]).filter(t => !trialId || t.id === trialId);
+    if(!draft && sample.archived) throw new Error('Reative a amostra antes de emitir documentos.');
+    const trials = S.query('SELECT * FROM current_trials WHERE sample=? ORDER BY performed,id', [sampleId]).filter(t => !trialId || t.id === trialId);
     if (!trials.length || (!draft && trials.some(t => t.status !== 'Aprovado'))) throw new Error('A emissão exige ensaios aprovados no âmbito escolhido.');
     if (!draft && !trialId && S.query('SELECT method FROM sample_plan WHERE sample=?',[sampleId]).some(p=>!trials.some(t=>t.method===p.method))) {
       throw new Error('Conclua os ensaios previstos no plano antes de emitir o relatório da amostra.');
@@ -107,24 +108,41 @@
     if(!sample) throw new Error('Amostra não encontrada.');
     return {kind:'Identificação',lab:S.settings(),sample,client:get('clients',sample.client),details:{observations:sample.notes},
       identification:S.abgeInfo(sampleId),project:sample.project_id ? get('projects',sample.project_id) : null,
-      tests:S.query('SELECT method,status FROM trials WHERE sample=? ORDER BY method',[sampleId])
+      tests:S.query('SELECT method,status FROM current_trials WHERE sample=? ORDER BY method',[sampleId])
         .map(r=>({name:LabCalcs.definitions[r.method]?.name || r.method,status:r.status})),trials:[]};
   }
   function abgeRegister() {
     const records=S.query(`SELECT s.*, c.name client_name FROM samples s JOIN clients c ON c.id=s.client
-      WHERE lower(s.material) IN ('tout-venant','tout venant','abge') ORDER BY s.received DESC,s.code`);
-    const trialRows=S.query("SELECT sample,method,calculation FROM trials WHERE status='Aprovado' AND method LIKE 'abge-%' ORDER BY updated DESC");
+      WHERE s.archived=0 AND lower(s.material) IN ('tout-venant','tout venant','abge') ORDER BY s.received DESC,s.code`);
+    const trialRows=S.query("SELECT sample,method,calculation FROM current_trials WHERE status='Aprovado' AND method LIKE 'abge-%' ORDER BY updated DESC");
     const columns=[
       ['GM','abge-gran','gm'],['EA (%)','abge-ea','ea'],['LL (%)','abge-limites','liquid'],['IP','abge-limites','plasticity'],
       ['Proctor (kg/m³)','abge-proctor','peak'],['w ótima (%)','abge-proctor','optimal'],['CBR 2,54 (%)','abge-cbr','cbr-1-2.54'],
       ['LA (%)','abge-la','la'],['ACV (%)','abge-acv','acv'],
     ];
+    const readings=sample=>{
+      const byMethod=new Map();
+      for(const t of trialRows.filter(t=>t.sample===sample.id)) {
+        if(!byMethod.has(t.method)) byMethod.set(t.method,JSON.parse(t.calculation).results);
+      }
+      return (method,id)=>byMethod.get(method)?.find(r=>r.id===id);
+    };
+    const projects=[...new Set(records.map(s=>s.project).filter(Boolean))];
+    const templateRows=records.map(sample=>{
+      const info=S.abgeInfo(sample.id), find=readings(sample);
+      const r=(method,id,divisor=1)=>{const r=find('abge-'+method,id);return r?fmt(r.value/divisor,Math.max(r.decimals,divisor===1?0:3)):'';};
+      return [date(sample.collected||sample.received),sample.code,sample.origin,info.offset,
+        ...[75,63,53,37.5,26.5,19,13.2,4.75,2,0.425,0.075].map(mm=>r('gran','p'+mm)),
+        r('gran','gm'),...['liquid','plastic','plasticity'].map(k=>r('limites',k)),
+        r('proctor','peak',1000),r('proctor','optimal'),'','','',r('cbr','swell.1'),info.roadClass,info.unified,
+      ];
+    });
     return {kind:'Mapa ABGE',code:'Resumo ABGE',lab:S.settings(),sample:{code:'ABGE',received:S.today()},client:{name:'Vários clientes'},
-      details:{},trials:[],register:{headers:['Amostra','Receção','Obra / origem',...columns.map(c=>c[0])],rows:records.map(sample=>{
-        const trials=trialRows.filter(t=>t.sample===sample.id);
+      details:{},trials:[],register:{work:projects.length===1?projects[0]:'Várias obras',templateRows,
+        headers:['Amostra','Receção','Obra / origem',...columns.map(c=>c[0])],rows:records.map(sample=>{
+        const find=readings(sample);
         return [sample.code,date(sample.received),[sample.project,sample.origin].filter(Boolean).join(' · '),...columns.map(([,method,metric])=>{
-          const source=trials.find(t=>t.method===method);
-          const r=source && JSON.parse(source.calculation).results.find(r=>r.id===metric);
+          const r=find(method,metric);
           return r ? fmt(r.value,r.decimals) : '—';
         })];
       })}};
@@ -149,8 +167,8 @@
   }
   function gamaMonthly(month, project = '') {
     if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Selecione o mês do resumo.');
-    const entries=S.query(`SELECT t.performed,t.readings,s.material,s.project FROM trials t JOIN samples s ON t.sample=s.id
-      WHERE t.method=? AND t.status='Aprovado' AND substr(t.performed,1,7)=? AND (?='' OR s.project_id=?)
+    const entries=S.query(`SELECT t.performed,t.readings,s.material,s.project FROM current_trials t JOIN samples s ON t.sample=s.id
+      WHERE s.archived=0 AND t.method=? AND t.status='Aprovado' AND substr(t.performed,1,7)=? AND (?='' OR s.project_id=?)
       ORDER BY t.performed,t.id`,[gamaMethod,month,project,project]);
     const register={headers:['Folha n.º','Data','Ensaio','Local','Camada','Material','Obra'],weights:[18,22,34,55,34,30,76],rows:entries.map(row=>{
       const f=JSON.parse(row.readings).fields;

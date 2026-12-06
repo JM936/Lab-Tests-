@@ -96,3 +96,147 @@
 - **Target File(s)**: `memory/progress.md`, `memory/changelog.md`
 - **Summary**: Regista a confirmação do primeiro commit no GitHub e dos 17 ativos da release v1.6.0.
 
+### [COMMIT-0004] 2026-12-06 07:13:43
+- **Type**: FIX
+- **Target File(s)**: `memory/progress.md`
+- **Summary**: Documenta a correção dos caminhos do APK e a validação Android em modo avião com persistência após reinício.
+
+
+
+
+
+
+
+
+### [COMMIT-0018] 2026-12-06 15:59:00
+- **Type**: DOCS
+- **Target File(s)**: `memory/progress.md`, `memory/changelog.md`
+- **Summary**: Regista a limpeza reversível das skills locais e a atualização dos índices por editor.
+
+### [COMMIT-0003] 2026-12-06 07:07:16
+- **Type**: FEAT
+- **Target File(s)**: `memory/progress.md`
+- **Summary**: Regista a análise dos modelos, os artefatos distribuíveis, as verificações e as condições de homologação laboratorial.
+
+
+
+
+
+
+
+
+
+### [COMMIT-0019] 2026-12-06 22:23:13
+- **Type**: DOCS
+- **Target File(s)**: `memory/progress.md`, `memory/changelog.md`
+- **Summary**: Regista a revisão das ações existentes e das lacunas de eliminação e arquivo.
+
+### [COMMIT-0002] 2026-12-06 07:04:00
+- **Type**: DOCS
+- **Target File(s)**: `memory/architecture.md`
+- **Summary**: Define missão, desenho offline, estados de revisão, segurança dos dados e limites da assinatura do Estrato LIMS.
+
+
+
+
+
+
+
+
+
+
+### [COMMIT-0020] 2026-12-06 22:44:29
+- **Type**: FEAT
+- **Target File(s)**: `memory/architecture.md`, `memory/progress.md`, `memory/changelog.md`
+- **Summary**: Regista o novo ciclo de vida de registos, a migração e os testes da versão 1.7.0.
+
+### [COMMIT-0001] 2026-12-06 02:08:23
+- **Author**: Memo Extension (Auto-Init)
+- **Type**: INIT
+- **Target File(s)**: All memory files
+- **Summary**: Living Memory system initialized with standard profile
+- **Diff / Details**:
+  - Created memory/ directory structure
+  - Scaffolded 5 memory files + context_snapshot.md
+  - Profile: standard
+  - Project: Lab-Tests-
+
+
+
+
+
+
+
+
+
+
+
+### [COMMIT-0021] 2026-12-06 23:16:37
+- **Type**: FIX
+- **Target File(s)**: `memory/architecture.md`, `memory/progress.md`, `memory/changelog.md`
+- **Summary**: Regista os 19 modelos específicos, a impressão a partir do PDF e as verificações da versão 1.7.1.
+
+### [COMMIT-0001] 2026-12-06 06:02:59
+- **Author**: Lead Architect & Agent
+- **Type**: REFACTOR
+- **Target File(s)**: `memory/architecture.md`
+- **Summary**: Updated architecture.md
+- **Diff / Details**:
+  - Modified architecture.md specifications
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+### [COMMIT-0002] 2026-12-06 06:08:56
+- **Author**: Lead Architect & Agent
+- **Type**: FEAT
+- **Target File(s)**: `memory/progress.md`
+- **Summary**: Updated progress.md
+- **Diff / Details**:
+  - Modified progress.md specifications
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+### [COMMIT-0003] 2026-12-06 06:14:13
+- **Author**: Lead Architect & Agent
+- **Type**: FEAT
+- **Target File(s)**: `memory/progress.md`
+- **Summary**: Updated progress.md
+- **Diff / Details**:
+  - Modified progress.md specifications
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
